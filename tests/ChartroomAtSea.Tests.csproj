@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>ChartroomAtSea.Tests</RootNamespace>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <!-- The plugin's game-independent logic, shared rather than copied. -->
+  <ItemGroup>
+    <Compile Include="..\src\ChartData.cs" Link="Shared\ChartData.cs" />
+    <Compile Include="..\src\ChartStore.cs" Link="Shared\ChartStore.cs" />
+    <Compile Include="..\src\SheetLayout.cs" Link="Shared\SheetLayout.cs" />
+    <Compile Include="..\src\Triangulator.cs" Link="Shared\Triangulator.cs" />
+    <Compile Include="..\src\IslandCatalog.cs" Link="Shared\IslandCatalog.cs" />
+    <Compile Include="..\src\IslandCatalog.generated.cs" Link="Shared\IslandCatalog.generated.cs" />
+    <Compile Include="..\src\SimpleJson.cs" Link="Shared\SimpleJson.cs" />
+    <Compile Include="..\src\BoatCatalog.cs" Link="Shared\BoatCatalog.cs" />
+    <Compile Include="..\src\ChartGeometry.cs" Link="Shared\ChartGeometry.cs" />
+    <Compile Include="..\src\ChartIcons.cs" Link="Shared\ChartIcons.cs" />
+    <Compile Include="..\src\ChartMap.cs" Link="Shared\ChartMap.cs" />
+  </ItemGroup>
+
+</Project>

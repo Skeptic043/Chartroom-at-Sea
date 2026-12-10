@@ -1,0 +1,1239 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+
+namespace ChartroomAtSea
+{
+    internal enum Ink { Wash, Shade, Line, Grid, GridFine, Text, Muted, Accent, Land, LandEdge, Town, Rock, Halo, Paper, LabelHalo, NoteRed, NoteBlue, NoteGreen, Disabled, Sheet }
+
+    /// <summary>Something drawn on the sheet: a filled box, a frame, a line of text, a button, a text box or a check box.</summary>
+    internal sealed class SheetElement
+    {
+        public enum Kinds { Fill, Frame, Text, Button, Field, Check, Boat }
+        public Kinds Kind;
+        public SheetRect Rect;
+        public string Text;
+        public float Size;
+        public Ink Ink;
+        /// <summary>Text centred in its box, or (Right) set against the box's right edge; otherwise from the top left.</summary>
+        public bool Center, Right;
+        /// <summary>Buttons: shown pressed in (the current tool, an open menu). Checks: ticked. Fields: being typed in.</summary>
+        public bool On;
+        /// <summary>A button drawn as a plain row, without a frame: menu entries and list rows.</summary>
+        public bool Frameless;
+        /// <summary>Fields: wraps onto several lines.</summary>
+        public bool Multiline;
+        /// <summary>A text box whose whole text is selected: the first key typed replaces it.</summary>
+        public bool AllSelected;
+        /// <summary>Fields: grey text shown while empty.</summary>
+        public string Placeholder;
+        /// <summary>Drawn above the panels: menus, popouts and the libraries.</summary>
+        public bool Overlay;
+        /// <summary>What clicking it does. Fields: "field:name". Null for a button that does nothing right now.</summary>
+        public string Action;
+    }
+
+    /// <summary>What the open chart is doing that is not part of the chart itself.</summary>
+    internal sealed class ChartUiState
+    {
+        public string Tool = "select";
+        public string OpenMenu;
+        public string FocusedField, FieldText = "";
+        /// <summary>The focused box's text is all selected, as for a location just placed.</summary>
+        public bool FieldAllSelected;
+        public bool LibraryOpen, LibrarySecrets;
+        public string LibrarySearch = "", LibraryRegion;
+        public int LibraryScroll;
+        public string ItemsSearch = "";
+        public bool BoatsOpen;
+        public string BoatSearch = "", BoatProvider;
+        public int BoatScroll;
+        public int ItemsScroll;
+        public bool MapMenu;
+        /// <summary>The drop-down list open under one of the panel's choice buttons, by name.</summary>
+        public string OpenDropdown;
+        /// <summary>How far the inspector is scrolled, in sheet pixels, and which item it was scrolled for.</summary>
+        public float InspectorScroll;
+        public string InspectorFor;
+        /// <summary>Shift-drag selection box on the map, in sheet pixels, while dragging.</summary>
+        public SheetRect? Marquee;
+        /// <summary>A measurement being drawn: its first end, and where the pointer is now.</summary>
+        public bool Measuring;
+        public double MeasureLon, MeasureLat, MeasureEndLon, MeasureEndLat;
+        /// <summary>Search areas are drawn on an 8, 16 or 32-point compass.</summary>
+        public int SearchPoints = 16;
+        /// <summary>A rough area, search or wind being dragged out, drawn as a preview.</summary>
+        public ChartFeature AreaDraft;
+        public ChartSearch SearchDraft;
+        public bool SearchDraftSnapped;
+        public ChartWind WindDraft;
+        /// <summary>The saved route that Plot route adds waypoints to; null for the active route.</summary>
+        public string ExtendingRoute;
+        /// <summary>The note or encounter whose popout is open.</summary>
+        public string OpenNote;
+        // The Dead reckoning panel.
+        public string DrCourse = "", DrSpeed = "", DrHours = "", DrPercent = "", DrDay = "", DrTime = "", DrMessage;
+        /// <summary>A starting point clicked on the chart, or chosen from a DR position; null starts from the latest.</summary>
+        public DrStart DrPicked;
+    }
+
+    internal sealed class DrStart
+    {
+        public double Lat, Lon, SigmaNm;
+        public double? T;
+        public string Label;
+    }
+
+    /// <summary>
+    /// Desktop Chartroom's layout on the parchment: a row of menus along the top, the Tools panel on the left with
+    /// the selected item's inspector under the tools, the chart in the middle and the Chart items list on the right.
+    /// The sheet is the same at every screen size: the camera frames the paper, not the screen.
+    /// </summary>
+    internal static class SheetLayout
+    {
+        public const int Width = 1536, Height = 1326;
+        public const float Margin = 44, BarHeight = 58, Gap = 16, LeftWidth = 420, RightWidth = 300;
+        public const float TitleText = 40, TextSize = 34, SmallText = 30, MapLabel = 34, GridLabel = 28, HintText = 27, ToolText = 27;
+        public const float Row = 52, ButtonHeight = 56, ToolHeight = 50;
+        private const float CharWidth = 0.46f; // average glyph width as a share of the text size
+
+        public static SheetRect Bar => new SheetRect(Margin, Height - Margin - BarHeight, Width - 2 * Margin, BarHeight);
+        private static float BodyTop => Bar.Y - Gap;
+
+        public static SheetRect Left => new SheetRect(Margin, Margin, LeftWidth, BodyTop - Margin);
+        public static SheetRect Right => new SheetRect(Width - Margin - RightWidth, Margin, RightWidth, BodyTop - Margin);
+
+        public static SheetRect Map(ChartData chart)
+        {
+            float left = chart.LeftOpen ? Left.Right + Gap : Margin;
+            float right = chart.RightOpen ? Right.X - Gap : Width - Margin;
+            return new SheetRect(left, Margin, right - left, BodyTop - Margin);
+        }
+
+        /// <summary>Desktop's chart tools, in its order.</summary>
+        public static readonly string[] Tools = { "select", "location", "note", "encounter", "route", "measure", "dr", "area", "search", "wind" };
+
+        public static string ToolLabel(string tool)
+        {
+            switch (tool)
+            {
+                case "location": return "Add location";
+                case "note": return "Add note";
+                case "encounter": return "Encounter";
+                case "route": return "Plot route";
+                case "measure": return "Measure";
+                case "dr": return "Add DR";
+                case "area": return "Rough area";
+                case "search": return "Search area";
+                case "wind": return "Add wind";
+                default: return "Select & pan";
+            }
+        }
+
+        /// <summary>Desktop's tool hints, worded for the parchment.</summary>
+        public static string ToolHint(string tool)
+        {
+            switch (tool)
+            {
+                case "location": return "Click anywhere to add a location. Double-click also works from Select & pan.";
+                case "encounter": return "Click where you saw it, then choose what it was.";
+                case "note": return "Click to add a note to the chart.";
+                case "route": return "Click to add route waypoints. Press Escape when finished.";
+                case "measure": return "Drag from one point to another, or click each end. Keep it as a chart line to measure another.";
+                case "area": return "Press where the area is centred and drag out its radius. Drag the edge of an area to resize it.";
+                case "search": return "Press on the port or position that gave the direction, drag toward the destination and let go at the distance. Snaps to compass points.";
+                case "wind": return "Press where the regional wind belongs, then drag in the direction it is blowing toward.";
+                case "dr": return "Click the chart to choose a starting position. Otherwise, dead reckoning starts from your latest position.";
+                default: return "Drag the chart to pan. Shift-click or Shift-drag to select several chart items.";
+            }
+        }
+
+        /// <summary>Everything drawn around and over the map while the chart is open, in drawing order.</summary>
+        public static List<SheetElement> Build(ChartData chart, ChartUiState ui)
+        {
+            var list = new List<SheetElement>();
+            MenuBar(list, chart, ui);
+            if (chart.LeftOpen) ToolsPanel(list, chart, ui);
+            if (chart.RightOpen) ItemsPanel(list, chart, ui);
+            RouteSummary(list, chart, ui);
+            NotePopout(list, chart, ui);
+            if (ui.LibraryOpen) IslandLibrary(list, chart, ui);
+            if (ui.BoatsOpen) BoatLibrary(list, chart, ui);
+            if (ui.OpenMenu != null) MenuPopout(list, chart, ui);
+            if (ui.OpenDropdown != null) DropdownPopout(list, chart, ui);
+            return list;
+        }
+
+        // --- Menu bar: buttons that open small menus, as desktop's menu bar does, plus the two panel switches.
+
+        private static readonly string[] Menus = { "Edit", "View", "Map" };
+
+        private static SheetRect MenuButton(int slot) => new SheetRect(Bar.X + slot * 124, Bar.Y, 116, BarHeight);
+
+        private static int MenuSlot(string menu, ChartUiState ui)
+        {
+            int slot = 0;
+            foreach (var m in Menus)
+            {
+                if (m == "Map" && !ui.MapMenu) continue;
+                if (m == menu) return slot;
+                slot++;
+            }
+            return -1;
+        }
+
+        private static void MenuBar(List<SheetElement> list, ChartData chart, ChartUiState ui)
+        {
+            foreach (var menu in Menus)
+            {
+                int slot = MenuSlot(menu, ui);
+                if (slot >= 0) list.Add(Button(MenuButton(slot), menu, "menu:" + menu, ui.OpenMenu == menu));
+            }
+            list.Add(Button(new SheetRect(Bar.Right - 116, Bar.Y, 116, BarHeight), "Items", "toggle-right", chart.RightOpen));
+            list.Add(Button(new SheetRect(Bar.Right - 240, Bar.Y, 116, BarHeight), "Tools", "toggle-left", chart.LeftOpen));
+        }
+
+        private const float SubIndent = 30;
+
+        private static void MenuPopout(List<SheetElement> list, ChartData chart, ChartUiState ui)
+        {
+            int slot = MenuSlot(ui.OpenMenu, ui);
+            if (slot < 0) return;
+            var entries = new List<SheetElement>();
+            var subEntries = new HashSet<SheetElement>();
+            void Layer(string label, string layer, bool sub = false)
+            {
+                var check = Check(label, "layer:" + layer, chart.Layer(layer));
+                if (sub) subEntries.Add(check);
+                entries.Add(check);
+            }
+            switch (ui.OpenMenu)
+            {
+                case "Edit":
+                    entries.Add(Entry("Undo", chart.CanUndo ? "undo" : null));
+                    entries.Add(Entry("Redo", chart.CanRedo ? "redo" : null));
+                    entries.Add(Entry("Lock selected", chart.Selection.Count > 0 ? "lock" : null));
+                    entries.Add(Entry("Unlock selected", chart.Selection.Count > 0 ? "unlock" : null));
+                    break;
+                case "View":
+                    // Desktop's View menu: each chart mark, with its own parts beneath it, then the chart display.
+                    Layer("Locations", "locations");
+                    Layer("Islands", "locationIslands", true);
+                    Layer("Encounters", "encounters");
+                    Layer("Routes", "routes");
+                    Layer("Route distances", "routeDistances", true);
+                    Layer("Saved routes", "savedRoutes", true);
+                    Layer("Measure line", "measure");
+                    Layer("Red lines", "redLines", true);
+                    Layer("Blue lines", "blueLines", true);
+                    Layer("Green lines", "greenLines", true);
+                    Layer("Dead reckoning", "deadReckoning");
+                    Layer("Rough areas", "areas");
+                    Layer("Islands", "areaIslands", true);
+                    Layer("Search areas", "searches");
+                    Layer("Search lines", "searchLines", true);
+                    Layer("Islands", "searchIslands", true);
+                    Layer("Wind indicators", "winds");
+                    Layer("Notes", "notes");
+                    Layer("Coordinate grid", "grid");
+                    Layer("Chart labels", "labels");
+                    Layer("Boat markers", "boats");
+                    Layer("Island outlines", "islands");
+                    entries.Add(Entry("Fit chart data", chart.HasItems ? "fit" : null));
+                    break;
+                case "Map":
+                    // Desktop's Map menu, islands only: the game's map where this game has it (Scrambled Seas
+                    // included), its secret islands, the mod islands, and Terra Incognita's.
+                    Layer("Show map", "vanillaMap");
+                    Layer("Secret islands", "secretIslands", true);
+                    Layer("Bottleneck Isle", "modBottleneck", true);
+                    Layer("Huelva", "modHuelva", true);
+                    Layer("Tamarack", "modTamarack", true);
+                    // Only offered when this game has Terra Incognita islands to show.
+                    if (ChartMap.TerraDetected) Layer("Terra Incognita islands", "terraIncognita");
+                    else entries.Add(Check("Terra Incognita islands", null, false)); // drawn greyed, as it does nothing
+                    break;
+            }
+            float width = 380, top = Bar.Y - 6, row = ui.OpenMenu == "View" ? Row * 0.88f : Row, height = entries.Count * row + 16;
+            var box = new SheetRect(MenuButton(slot).X, top - height, width, height);
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = box, Ink = Ink.Sheet, Overlay = true });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = box, Ink = Ink.Line, Overlay = true });
+            float y = top - 8;
+            foreach (var entry in entries)
+            {
+                bool sub = subEntries.Contains(entry);
+                entry.Rect = new SheetRect(box.X + 8 + (sub ? SubIndent : 0), y - row, width - 16 - (sub ? SubIndent : 0), row);
+                entry.Overlay = true;
+                list.Add(entry);
+                y -= row;
+            }
+        }
+
+        // --- Tools panel: the tools, then the inspector for the selected item, as desktop lays them out.
+
+        /// <summary>Where the inspector scrolls: under the tools and their hint, to the bottom of the panel.</summary>
+        public static SheetRect InspectorArea(ChartUiState ui)
+        {
+            var panel = Left;
+            float top = ToolsBottom(ui);
+            return new SheetRect(panel.X, panel.Y + 8, panel.W, top - panel.Y - 8);
+        }
+
+        private static float ToolsBottom(ChartUiState ui)
+        {
+            var panel = Left;
+            float w = panel.W - 36;
+            float top = panel.Top - 16 - (TitleText * 1.3f + 10);
+            top -= (Tools.Length + 1) / 2 * (ToolHeight + 8) + 4;
+            top -= Wrap(ToolHint(ui.Tool), w, HintText).Count * HintText * 1.25f + 8;
+            if (ui.Tool == "search") top -= ToolHeight + 8;
+            return top - 22;
+        }
+
+        private static void ToolsPanel(List<SheetElement> list, ChartData chart, ChartUiState ui)
+        {
+            var panel = Left;
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = panel, Ink = Ink.Wash });
+            float x = panel.X + 18, w = panel.W - 36, top = panel.Top - 16;
+            list.Add(Text(x, top, w, "Chart tools", TitleText, Ink.Text));
+            top -= TitleText * 1.3f + 10;
+            float half = (w - 14) / 2;
+            for (int i = 0; i < Tools.Length; i++)
+            {
+                float left = x + (i % 2) * (half + 14);
+                var tool = Button(new SheetRect(left, top - ToolHeight, half, ToolHeight), ToolLabel(Tools[i]), "tool:" + Tools[i], ui.Tool == Tools[i]);
+                tool.Size = ToolText; // "Dead reckoning" fits its half of the panel
+                list.Add(tool);
+                if (i % 2 == 1 || i == Tools.Length - 1) top -= ToolHeight + 8;
+            }
+            top -= 4;
+            foreach (var line in Wrap(ToolHint(ui.Tool), w, HintText))
+            {
+                list.Add(Text(x, top, w, line, HintText, Ink.Muted));
+                top -= HintText * 1.25f;
+            }
+            top -= 8;
+            if (ui.Tool == "search")
+            {
+                // The label takes the row; the number of points is a small button at its end.
+                list.Add(Text(x, top - (ToolHeight - SmallText * 1.3f) / 2, w - 110, "Compass points", SmallText, Ink.Muted));
+                list.Add(Button(new SheetRect(x + w - 96, top - ToolHeight, 96, ToolHeight), ui.SearchPoints.ToString(CultureInfo.InvariantCulture), "search-points"));
+                top -= ToolHeight + 8;
+            }
+            top -= 6;
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = new SheetRect(x, top, w, 2), Ink = Ink.Shade });
+
+            // The inspector scrolls inside the rest of the panel, as desktop's panel does.
+            var area = InspectorArea(ui);
+            if (ui.InspectorFor != chart.PrimaryId) { ui.InspectorFor = chart.PrimaryId; ui.InspectorScroll = 0; }
+            var inner = new List<SheetElement>();
+            float start = area.Top - 14, end = Inspector(inner, chart, ui, x, start, w);
+            float overflow = Math.Max(0, area.Y + 8 - end);
+            ui.InspectorScroll = Math.Max(0, Math.Min(ui.InspectorScroll, overflow));
+            foreach (var e in inner)
+            {
+                e.Rect.Y += ui.InspectorScroll;
+                if (e.Rect.Y >= area.Y - 0.5f && e.Rect.Top <= area.Top + 0.5f) list.Add(e);
+            }
+            if (overflow > 0)
+            {
+                // A thin bar at the panel's edge shows how much more there is.
+                ScrollBar(list, panel.Right - 11, area.Top - 4, area.H - 8, area.H / (area.H + overflow), ui.InspectorScroll / overflow);
+            }
+        }
+
+        /// <summary>The Dead reckoning panel while its tool is on, then the selected item's inspector. Returns the lowest y used.</summary>
+        private static float Inspector(List<SheetElement> list, ChartData chart, ChartUiState ui, float x, float top, float w)
+        {
+            if (ui.Tool == "dr") top = DrPanel(list, chart, ui, x, top, w) - 10;
+            var item = chart.PrimaryItem;
+            switch (item)
+            {
+                case ChartMeasure _: return MeasureInspector(list, chart, ui, x, top, w);
+                case ChartFeature feature: return LocationInspector(list, chart, ui, feature, x, top, w);
+                case ChartRoutePoint point: return WaypointInspector(list, chart, ui, point, x, top, w);
+                case ChartSavedRoute route: return SavedRouteInspector(list, chart, ui, route, x, top, w);
+                case ChartSearch search: return SearchInspector(list, chart, ui, search, x, top, w);
+                case ChartWind wind: return WindInspector(list, chart, ui, wind, x, top, w);
+                case ChartNote note: return NoteInspector(list, chart, ui, note, x, top, w);
+                case ChartDr position: return DrInspector(list, chart, ui, position, x, top, w);
+                default:
+                    if (ui.Tool == "dr") return top;
+                    list.Add(Text(x, top, w, "Nothing selected", TitleText, Ink.Muted));
+                    return top - TitleText * 1.3f;
+            }
+        }
+
+        private static float InspectorHeading(List<SheetElement> list, ChartData chart, float x, float top, float w, string eyebrow, string title, bool locked, bool lockable = true)
+        {
+            bool many = chart.Selection.Count > 1;
+            list.Add(Text(x, top, w, many ? chart.Selection.Count.ToString(CultureInfo.InvariantCulture) + " items selected" : eyebrow, SmallText, Ink.Muted));
+            top -= SmallText * 1.3f + 4;
+            list.Add(Text(x, top, w, Fit(title, w, TitleText), TitleText, Ink.Text));
+            top -= TitleText * 1.3f + 8;
+            float half = (w - 14) / 2;
+            if (lockable) list.Add(Button(new SheetRect(x, top - ButtonHeight, half, ButtonHeight), locked ? "Unlock" : "Lock", locked ? "unlock" : "lock"));
+            list.Add(Button(new SheetRect(lockable ? x + half + 14 : x, top - ButtonHeight, half, ButtonHeight), "Delete", locked && !many ? null : "delete"));
+            return top - ButtonHeight - 12;
+        }
+
+        /// <summary>Two fields side by side, as desktop's two-column rows.</summary>
+        private static float Pair(List<SheetElement> list, ChartUiState ui, float x, float top, float w, string label1, string field1, string value1, string label2, string field2, string value2)
+        {
+            float half = (w - 14) / 2;
+            LabelledField(list, ui, x, top, half, label1, field1, value1);
+            return LabelledField(list, ui, x + half + 14, top, half, label2, field2, value2);
+        }
+
+        /// <summary>A labelled button that opens a drop-down list, as desktop's select boxes do.</summary>
+        private static float Choice(List<SheetElement> list, ChartUiState ui, float x, float top, float w, string label, string value, string dropdown)
+        {
+            list.Add(Text(x, top, w, label, SmallText, Ink.Muted));
+            top -= SmallText * 1.3f + 4;
+            list.Add(Button(new SheetRect(x, top - ButtonHeight, w, ButtonHeight), value, "dropdown:" + dropdown, ui.OpenDropdown == dropdown));
+            return top - ButtonHeight - 12;
+        }
+
+        /// <summary>A drop-down's choices: what each says, what picking it does and whether it is the current one.</summary>
+        private static List<KeyValuePair<string, string>> DropdownOptions(ChartData chart, ChartUiState ui, out string current)
+        {
+            var options = new List<KeyValuePair<string, string>>();
+            current = null;
+            var item = chart.PrimaryItem;
+            switch (ui.OpenDropdown)
+            {
+                case "type":
+                    var place = item as ChartFeature;
+                    current = place != null && place.IsArea ? "set-type:area" : "set-type:location";
+                    options.Add(new KeyValuePair<string, string>("Location", "set-type:location"));
+                    options.Add(new KeyValuePair<string, string>("Rough area", "set-type:area"));
+                    break;
+                case "size":
+                    current = "set-size:" + ((item as ChartFeature)?.Size ?? (item as ChartNote)?.Size ?? "");
+                    foreach (var size in new[] { "", "tiny", "small", "normal", "large" })
+                        options.Add(new KeyValuePair<string, string>(SizeLabel(size.Length == 0 ? null : size), "set-size:" + size));
+                    break;
+                case "icon":
+                case "note-icon":
+                    var encounter = (ui.OpenDropdown == "icon" ? item : chart.Item(ui.OpenNote)) as ChartFeature;
+                    current = "set-icon:" + encounter?.Icon;
+                    foreach (var id in ChartIcons.Ids) options.Add(new KeyValuePair<string, string>(ChartIcons.Label(id), "set-icon:" + id));
+                    break;
+                case "note-color":
+                case "popout-color":
+                    var note = (ui.OpenDropdown == "note-color" ? item : chart.Item(ui.OpenNote)) as ChartNote;
+                    current = "set-color:" + note?.Color;
+                    options.Add(new KeyValuePair<string, string>("Plain", "set-color:"));
+                    foreach (var color in ChartData.Colors) options.Add(new KeyValuePair<string, string>(ColorLabel(color), "set-color:" + color));
+                    break;
+                case "line-color":
+                    current = "set-color:" + (item as ChartLine)?.Color;
+                    foreach (var color in ChartData.Colors) options.Add(new KeyValuePair<string, string>(ColorLabel(color), "set-color:" + color));
+                    break;
+            }
+            return options;
+        }
+
+        /// <summary>The paper a note is written on: plain, or tinted red, blue or green.</summary>
+        public static Ink NoteInk(string color) =>
+            color == "red" ? Ink.NoteRed : color == "blue" ? Ink.NoteBlue : color == "green" ? Ink.NoteGreen : Ink.Sheet;
+
+        public static string ColorLabel(string color) => color == null ? "Plain" : char.ToUpperInvariant(color[0]) + color.Substring(1);
+
+        /// <summary>The open drop-down, under its button (or above it where the sheet runs out), over everything else.</summary>
+        private static void DropdownPopout(List<SheetElement> list, ChartData chart, ChartUiState ui)
+        {
+            var anchor = list.Find(e => e.Action == "dropdown:" + ui.OpenDropdown);
+            var options = DropdownOptions(chart, ui, out string current);
+            if (anchor == null || options.Count == 0) { ui.OpenDropdown = null; return; }
+            float row = Row * 0.9f, width = Math.Max(anchor.Rect.W, 150), height = options.Count * row + 12;
+            float x = Math.Min(anchor.Rect.X, Width - Margin - width);
+            float y = anchor.Rect.Y - 4 - height;
+            if (y < Margin) y = anchor.Rect.Top + 4;
+            var box = new SheetRect(x, y, width, height);
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = box, Ink = Ink.Sheet, Overlay = true });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = box, Ink = Ink.Line, Overlay = true });
+            float top = box.Top - 6;
+            foreach (var option in options)
+            {
+                var entry = Entry(option.Key, option.Value);
+                entry.Rect = new SheetRect(box.X + 6, top - row, width - 12, row);
+                entry.On = option.Value == current;
+                entry.Overlay = true;
+                list.Add(entry);
+                top -= row;
+            }
+        }
+
+        private static float Lines(List<SheetElement> list, float x, float top, float w, IEnumerable<string> lines, float size = 0, Ink ink = Ink.Text)
+        {
+            if (size == 0) size = TextSize * 0.85f;
+            foreach (var line in lines)
+                foreach (var wrapped in Wrap(line, w, size))
+                {
+                    list.Add(Text(x, top, w, wrapped, size, ink));
+                    top -= size * 1.3f + 2;
+                }
+            return top - 8;
+        }
+
+        public static string SizeLabel(string size) => size == null ? "Default" : char.ToUpperInvariant(size[0]) + size.Substring(1);
+
+        private static float LocationInspector(List<SheetElement> list, ChartData chart, ChartUiState ui, ChartFeature feature, float x, float top, float w)
+        {
+            string eyebrow = feature.IsArea ? "Selected rough area" : feature.IsEncounter ? "Selected encounter" : "Selected location";
+            top = InspectorHeading(list, chart, x, top, w, eyebrow, ItemName(chart, feature), feature.Locked);
+            float half = (w - 14) / 2;
+            Choice(list, ui, x, top, half, "Location type", feature.IsArea ? "Rough area" : "Location", "type");
+            top = feature.IsArea
+                ? LabelledField(list, ui, x + half + 14, top, half, "Radius, nm", "range", FormatNumber(feature.RangeNm))
+                : Choice(list, ui, x + half + 14, top, half, "Size", SizeLabel(feature.Size), "size");
+            if (feature.IsEncounter) top = Choice(list, ui, x, top, w, "Encounter", ChartIcons.Label(feature.Icon), "icon");
+            top = LabelledField(list, ui, x, top, w, "Name", "name", feature.Name);
+            list.Add(Check("Show name on chart", "show-name", feature.ShowName, new SheetRect(x, top - Row, w, Row)));
+            top -= Row + 8;
+            top = Pair(list, ui, x, top, w, "Latitude", "lat", FormatDegrees(feature.Lat), "Longitude", "lon", FormatDegrees(feature.Lon));
+            top = Pair(list, ui, x, top, w, "Day", "day", feature.Day, "Time", "time", feature.Time);
+            top = IslandAndBoats(list, chart, feature, IslandCatalog.Find(feature.IslandId) ?? IslandCatalog.ByName(feature.Name), feature.BoatIds, feature.ShowIsland, x, top, w);
+            list.Add(Text(x, top, w, "Notes", SmallText, Ink.Muted));
+            top -= SmallText * 1.3f + 4;
+            list.Add(Field(ui, new SheetRect(x, top - 170, w, 170), "notes", feature.Notes, multiline: true));
+            top -= 170 + 12;
+            if (feature.IsEncounter)
+            {
+                list.Add(Button(new SheetRect(x, top - ButtonHeight, w, ButtonHeight), "Open note", "open-note"));
+                top -= ButtonHeight + 12;
+            }
+            return top;
+        }
+
+        /// <summary>The island chosen and the boats there, each with its library button, as desktop's island controls.</summary>
+        private static float IslandAndBoats(List<SheetElement> list, ChartData chart, ChartItem item, IslandCatalog.Island island, string[] boatIds, bool showIsland, float x, float top, float w)
+        {
+            float half = (w - 14) / 2;
+            var boats = new List<string>();
+            foreach (var id in boatIds) { var boat = BoatCatalog.Find(id); if (boat != null) boats.Add(boat.Name); }
+            list.Add(Text(x, top, half, "Island", SmallText, Ink.Muted));
+            list.Add(Text(x + half + 14, top, half, "Boats", SmallText, Ink.Muted));
+            top -= SmallText * 1.3f + 4;
+            list.Add(Button(new SheetRect(x, top - ButtonHeight, half, ButtonHeight), island?.Name ?? "Choose island", "library"));
+            list.Add(Button(new SheetRect(x + half + 14, top - ButtonHeight, half, ButtonHeight),
+                boats.Count == 0 ? "Choose boats" : boats.Count == 1 ? boats[0] : boats.Count + " boats", "boats"));
+            top -= ButtonHeight + 6;
+            if (island != null)
+            {
+                list.Add(Check("Show island outline", "show-island", showIsland, new SheetRect(x, top - Row, w, Row)));
+                top -= Row;
+            }
+            return top - 8;
+        }
+
+        private static float MeasureInspector(List<SheetElement> list, ChartData chart, ChartUiState ui, float x, float top, float w)
+        {
+            var line = chart.PrimaryMeasure;
+            var kept = line as ChartLine;
+            top = InspectorHeading(list, chart, x, top, w, kept != null ? "Kept line" : "Measure line", kept != null ? ColorLabel(kept.Color) + " line" : "Measured distance", line.Locked);
+            double nm = MeasureNm(line);
+            top = Lines(list, x, top, w, new[]
+            {
+                "Distance  " + FormatNm(nm) + " nm",
+                "Bearing  " + FormatBearing(MeasureBearing(line)),
+                "Time  " + FormatDuration(nm / chart.MeasureSpeedKn) + " at " + chart.MeasureSpeedKn.ToString("0.#", CultureInfo.InvariantCulture) + " kn"
+            }, TextSize * 0.9f);
+            float half = (w - 14) / 2;
+            // A kept line has its colour; the measure line can be kept as one, as on desktop.
+            if (kept != null) Choice(list, ui, x + half + 14, top, half, "Colour", ColorLabel(kept.Color), "line-color");
+            top = LabelledField(list, ui, x, top, half, "Speed (kn)", "speed", chart.MeasureSpeedKn.ToString("0.#", CultureInfo.InvariantCulture));
+            if (kept == null)
+            {
+                list.Add(Button(new SheetRect(x, top - ButtonHeight, w, ButtonHeight), "Keep as a chart line", "keep-measure"));
+                top -= ButtonHeight + 12;
+            }
+            return top;
+        }
+
+        private static float WaypointInspector(List<SheetElement> list, ChartData chart, ChartUiState ui, ChartRoutePoint point, float x, float top, float w)
+        {
+            var saved = chart.SavedRouteOf(point);
+            var points = saved != null ? saved.Points : chart.Route;
+            top = InspectorHeading(list, chart, x, top, w, saved != null ? "Saved route waypoint" : "Selected waypoint", "Edit route point", point.Locked);
+            top = LabelledField(list, ui, x, top, w, "Label", "name", point.Name, "Optional");
+            top = Pair(list, ui, x, top, w, "Latitude", "lat", FormatDegrees(point.Lat), "Longitude", "lon", FormatDegrees(point.Lon));
+            top = Pair(list, ui, x, top, w, "Day", "day", point.Day, "Time", "time", point.Time);
+            list.Add(Text(x, top, w, "Notes", SmallText, Ink.Muted));
+            top -= SmallText * 1.3f + 4;
+            list.Add(Field(ui, new SheetRect(x, top - 130, w, 130), "notes", point.Notes, multiline: true, placeholder: "Landmarks, timing, hazards…"));
+            top -= 130 + 12;
+            // The legs either side of the waypoint, as desktop's leg detail.
+            int index = points.IndexOf(point);
+            var detail = new List<string> { "Waypoint " + (index + 1) + " of " + points.Count };
+            if (index > 0) detail.Add("From waypoint " + index + ": " + LegText(points[index - 1].At, point.At));
+            if (index >= 0 && index < points.Count - 1) detail.Add("To waypoint " + (index + 2) + ": " + LegText(point.At, points[index + 1].At));
+            top = Lines(list, x, top, w, detail);
+            if (saved != null)
+            {
+                list.Add(Button(new SheetRect(x, top - ButtonHeight, w, ButtonHeight), "Select the whole route", "item:" + saved.Id));
+                top -= ButtonHeight + 12;
+            }
+            return top;
+        }
+
+        private static string LegText(GeoPoint a, GeoPoint b) =>
+            FormatNm(ChartGeometry.DistanceNm(a, b)) + " nm · " + FormatBearing(ChartGeometry.Bearing(a, b));
+
+        private static List<GeoPoint> PointsOf(List<ChartRoutePoint> points) => points.ConvertAll(p => p.At);
+
+        private static float SavedRouteInspector(List<SheetElement> list, ChartData chart, ChartUiState ui, ChartSavedRoute route, float x, float top, float w)
+        {
+            bool locked = route.Points.TrueForAll(p => p.Locked);
+            top = InspectorHeading(list, chart, x, top, w, "Saved route", "Edit saved route", locked);
+            top = LabelledField(list, ui, x, top, w, "Name", "name", route.Name);
+            list.Add(Check("Show on chart", "route-visible", !route.Hidden, new SheetRect(x, top - Row, w, Row)));
+            top -= Row + 8;
+            double nm = ChartGeometry.TotalNm(PointsOf(route.Points));
+            top = Lines(list, x, top, w, new[]
+            {
+                route.Points.Count + " waypoints · " + FormatNm(nm) + " nm",
+                "Passage " + FormatDuration(nm / chart.SpeedKn) + " at " + FormatNumber(chart.SpeedKn) + " kn"
+            });
+            list.Add(Button(new SheetRect(x, top - ButtonHeight, w, ButtonHeight), "Add waypoints", "extend-route"));
+            top -= ButtonHeight + 12;
+            return Lines(list, x, top, w, new[] { "Drag the route to move it, or click one of its waypoints to edit that point. Add waypoints continues the route from its last one." }, HintText, Ink.Muted);
+        }
+
+        private static float SearchInspector(List<SheetElement> list, ChartData chart, ChartUiState ui, ChartSearch search, float x, float top, float w)
+        {
+            top = InspectorHeading(list, chart, x, top, w, "Selected search area", "Edit search area", search.Locked);
+            top = LabelledField(list, ui, x, top, w, "Looking for", "name", search.Label, "Mission destination");
+            // Where the direction was given from, under one heading so each field keeps a short label.
+            list.Add(Text(x, top, w, "Given from", SmallText, Ink.Text));
+            top -= SmallText * 1.3f + 6;
+            top = Pair(list, ui, x, top, w, "Latitude", "lat", FormatDegrees(search.Lat), "Longitude", "lon", FormatDegrees(search.Lon));
+            top = Pair(list, ui, x, top, w, "Direction", "bearing", ChartGeometry.FormatDirection(search.Bearing), "Distance nm", "distance", FormatNumber(search.DistanceNm));
+            top = Pair(list, ui, x, top, w, "Direction ± °", "spread", FormatNumber(search.SpreadDeg), "Distance ± %", "tolerance", FormatNumber(search.TolerancePct));
+            top = IslandAndBoats(list, chart, search, IslandCatalog.Find(search.IslandId), search.BoatIds, search.ShowIsland, x, top, w);
+            ChartGeometry.SearchExtent(search, out double near, out double far, out _, out double width);
+            return Lines(list, x, top, w, new[]
+            {
+                ChartGeometry.FormatDirection(search.Bearing) + " · " + FormatNm(search.DistanceNm) + " nm",
+                FormatNm(near) + " to " + FormatNm(far) + " nm out, up to " + FormatNm(width) + " nm wide"
+            });
+        }
+
+        private static float WindInspector(List<SheetElement> list, ChartData chart, ChartUiState ui, ChartWind wind, float x, float top, float w)
+        {
+            top = InspectorHeading(list, chart, x, top, w, "Selected wind", "Edit wind indicator", wind.Locked);
+            top = LabelledField(list, ui, x, top, w, "Label", "name", wind.Label);
+            top = Pair(list, ui, x, top, w, "Latitude", "lat", FormatDegrees(wind.Lat), "Longitude", "lon", FormatDegrees(wind.Lon));
+            top = LabelledField(list, ui, x, top, w, "Wind flows toward", "bearing", ChartGeometry.FormatDirection(wind.Bearing), "E or 090");
+            top = Pair(list, ui, x, top, w, "Day", "day", wind.Day, "Time", "time", wind.Time);
+            return Lines(list, x, top, w, new[] { "The arrow points in the direction the wind is blowing toward." }, HintText, Ink.Muted);
+        }
+
+        private static float NoteInspector(List<SheetElement> list, ChartData chart, ChartUiState ui, ChartNote note, float x, float top, float w)
+        {
+            top = InspectorHeading(list, chart, x, top, w, "Selected note", "Note", note.Locked);
+            top = LabelledField(list, ui, x, top, w, "Name", "name", note.Name, "Optional");
+            Choice(list, ui, x, top, (w - 14) / 2, "Size", SizeLabel(note.Size), "size");
+            top = Choice(list, ui, x + (w - 14) / 2 + 14, top, (w - 14) / 2, "Colour", ColorLabel(note.Color), "note-color");
+            top = Pair(list, ui, x, top, w, "Latitude", "lat", FormatDegrees(note.Lat), "Longitude", "lon", FormatDegrees(note.Lon));
+            top = Pair(list, ui, x, top, w, "Day", "day", note.Day, "Time", "time", note.Time);
+            list.Add(Button(new SheetRect(x, top - ButtonHeight, w, ButtonHeight), "Open note", "open-note"));
+            return top - ButtonHeight - 12;
+        }
+
+        private static float DrInspector(List<SheetElement> list, ChartData chart, ChartUiState ui, ChartDr position, float x, float top, float w)
+        {
+            top = InspectorHeading(list, chart, x, top, w, "Dead reckoning", "DR position", false, lockable: false);
+            top = LabelledField(list, ui, x, top, w, "Name", "name", position.Label, "Optional");
+            var detail = new List<string>
+            {
+                FormatBearing(position.Course) + " at " + FormatNumber(position.SpeedKn) + " kn for " + FormatDuration(position.Hours),
+                FormatNm(position.SpeedKn * position.Hours) + " nm from " + (position.FromLabel.Length > 0 ? position.FromLabel : "the start"),
+                "May be off by " + FormatNm(position.SigmaNm) + " nm (" + FormatNumber(position.Percent) + "%)"
+            };
+            if (position.T != null) detail.Add(char.ToUpperInvariant(ChartGeometry.FormatGameTime(position.T)[0]) + ChartGeometry.FormatGameTime(position.T).Substring(1));
+            top = Lines(list, x, top, w, detail);
+            list.Add(Button(new SheetRect(x, top - ButtonHeight, w, ButtonHeight), "Start dead reckoning here", "reckon-from"));
+            return top - ButtonHeight - 12;
+        }
+
+        // --- Dead reckoning panel (dead-reckoning-panel.mjs), shown while its tool is on.
+
+        /// <summary>Where the next DR position starts: the point picked, or the latest DR position.</summary>
+        public static DrStart ReckoningStart(ChartData chart, ChartUiState ui)
+        {
+            if (ui.DrPicked != null) return ui.DrPicked;
+            ChartDr latest = null;
+            foreach (var position in chart.DrPositions)
+                if (latest == null || position.T == null || latest.T == null || position.T >= latest.T) latest = position;
+            if (latest == null) return null;
+            string when = latest.T != null ? ", " + ChartGeometry.FormatGameTime(latest.T) : "";
+            return new DrStart { Lat = latest.Lat, Lon = latest.Lon, SigmaNm = latest.SigmaNm, T = latest.T, Label = "Your latest DR position" + when };
+        }
+
+        private static float DrPanel(List<SheetElement> list, ChartData chart, ChartUiState ui, float x, float top, float w)
+        {
+            list.Add(Text(x, top, w, "Dead reckoning", TitleText, Ink.Text));
+            top -= TitleText * 1.3f + 4;
+            top = Lines(list, x, top, w, new[] { "Find where you are now from a previous position, your compass course, chip log speed and time sailed." }, HintText, Ink.Muted);
+            list.Add(Text(x, top, w, "Starting position", SmallText, Ink.Muted));
+            top -= SmallText * 1.3f + 2;
+            var start = ReckoningStart(chart, ui);
+            top = Lines(list, x, top, w, new[] { start != null ? start.Label : "No position yet. Click the chart to choose where you are." });
+            if (ui.DrPicked != null && chart.DrPositions.Count > 0)
+            {
+                list.Add(Button(new SheetRect(x, top - ButtonHeight, w, ButtonHeight), "Use your latest position", "dr-latest"));
+                top -= ButtonHeight + 12;
+            }
+            top = Pair(list, ui, x, top, w, "Course", "dr-course", ui.DrCourse, "Speed, knots", "dr-speed", ui.DrSpeed);
+            top = Pair(list, ui, x, top, w, "Hours sailed", "dr-hours", ui.DrHours, "Error, %", "dr-percent", ui.DrPercent);
+            top = Pair(list, ui, x, top, w, "Start day", "dr-day", ui.DrDay, "Start time", "dr-time", ui.DrTime);
+            list.Add(Button(new SheetRect(x, top - ButtonHeight, w, ButtonHeight), "Plot DR position", "dr-plot"));
+            top -= ButtonHeight + 10;
+            if (ui.DrMessage != null) top = Lines(list, x, top, w, new[] { ui.DrMessage }, HintText, Ink.Accent);
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = new SheetRect(x, top, w, 2), Ink = Ink.Shade });
+            return top - 14;
+        }
+
+        // --- Route summary: desktop's floating panel over the map while a route is being plotted.
+
+        public static bool RouteSummaryShown(ChartData chart, ChartUiState ui) =>
+            chart.Layer("routes") && (chart.Route.Count > 0 || (ui.Tool == "route" && ui.ExtendingRoute == null));
+
+        private static void RouteSummary(List<SheetElement> list, ChartData chart, ChartUiState ui)
+        {
+            if (!RouteSummaryShown(chart, ui) || ui.LibraryOpen || ui.BoatsOpen) return;
+            var map = Map(chart);
+            float w = 360, h = 3 * Row + ButtonHeight + 30;
+            var box = new SheetRect(map.X + 14, map.Y + 14, w, h);
+            int start = list.Count;
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = box, Ink = Ink.Sheet });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = box, Ink = Ink.Line });
+            float x = box.X + 14, iw = w - 28, top = box.Top - 8;
+            double nm = ChartGeometry.TotalNm(PointsOf(chart.Route));
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(x, top - Row, iw, Row), Text = "Route", Size = SmallText, Ink = Ink.Muted, Center = false });
+            list[list.Count - 1].Rect = new SheetRect(x, top - Row / 2 - SmallText * 0.65f, iw, SmallText * 1.3f);
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(x, top - Row, iw, Row), Text = FormatNm(nm) + " nm", Size = SmallText, Ink = Ink.Text, Right = true });
+            top -= Row;
+            float half = (iw - 14) / 2;
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(x, top - Row / 2 - SmallText * 0.65f, half, SmallText * 1.3f), Text = "Speed kn", Size = SmallText, Ink = Ink.Muted });
+            list.Add(Field(ui, new SheetRect(x + half + 14, top - Row + 4, half, Row - 8), "route-speed", FormatNumber(chart.SpeedKn), false));
+            top -= Row;
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(x, top - Row / 2 - SmallText * 0.65f, half, SmallText * 1.3f), Text = "Passage", Size = SmallText, Ink = Ink.Muted });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(x, top - Row, iw, Row), Text = FormatDuration(nm / chart.SpeedKn), Size = SmallText, Ink = Ink.Text, Right = true });
+            top -= Row + 8;
+            list.Add(Button(new SheetRect(x, top - ButtonHeight, half, ButtonHeight), "Save", chart.Route.Count > 0 ? "save-route" : null));
+            list.Add(Button(new SheetRect(x + half + 14, top - ButtonHeight, half, ButtonHeight), "Clear", chart.Route.Count > 0 ? "clear-route" : null));
+            for (int i = start; i < list.Count; i++) list[i].Overlay = true;
+        }
+
+        // --- Note popout: desktop's note beside its icon, with the note's name and its text.
+
+        public static SheetRect NoteBox(ChartData chart, ChartItem item)
+        {
+            var map = Map(chart);
+            chart.ToSheet(map, item.Lon, item.Lat, out double px, out double py);
+            float w = 500, h = 400;
+            float x = (float)px + 34, y = (float)py - h / 2;
+            if (x + w > map.Right - 10) x = (float)px - 34 - w;
+            x = Math.Max(map.X + 10, Math.Min(x, map.Right - 10 - w));
+            y = Math.Max(map.Y + 10, Math.Min(y, map.Top - 10 - h));
+            return new SheetRect(x, y, w, h);
+        }
+
+        private static void NotePopout(List<SheetElement> list, ChartData chart, ChartUiState ui)
+        {
+            var item = chart.Item(ui.OpenNote);
+            if (!(item is ChartNote) && !(item is ChartFeature) || ui.LibraryOpen || ui.BoatsOpen) return;
+            var box = NoteBox(chart, item);
+            int start = list.Count;
+            // A coloured note opens on paper of its colour.
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = box, Ink = NoteInk((item as ChartNote)?.Color) });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = box, Ink = Ink.Line });
+            float x = box.X + 14, w = box.W - 28, top = box.Top - 14;
+            string title = item is ChartNote n ? n.Name : ((ChartFeature)item).Name;
+            // The title, then the note's colour or the encounter's type beside it, then Close.
+            bool isNote = item is ChartNote;
+            float choice = isNote ? 120 : 190, titleWidth = w - choice - 116 - 20;
+            list.Add(Field(ui, new SheetRect(x, top - ButtonHeight, titleWidth, ButtonHeight), "note-title", title, false, "Note"));
+            list.Add(Button(new SheetRect(x + titleWidth + 10, top - ButtonHeight, choice, ButtonHeight),
+                isNote ? ColorLabel(((ChartNote)item).Color) : ChartIcons.Label(((ChartFeature)item).Icon) ?? "Location",
+                isNote ? "dropdown:popout-color" : "dropdown:note-icon", ui.OpenDropdown == (isNote ? "popout-color" : "note-icon")));
+            list.Add(Button(new SheetRect(x + w - 116, top - ButtonHeight, 116, ButtonHeight), "Close", "close-note"));
+            top -= ButtonHeight + 12;
+            string text = item is ChartNote note ? note.Text : ((ChartFeature)item).Notes;
+            list.Add(Field(ui, new SheetRect(x, box.Y + 14, w, top - box.Y - 14), "note-text", ui.OpenDropdown == "popout-color" || ui.OpenDropdown == "note-icon" ? "" : text, true));
+            for (int i = start; i < list.Count; i++) list[i].Overlay = true;
+        }
+
+        // --- Chart items: desktop's list of everything on the chart.
+
+        /// <summary>How an item is named in the chart items list and its inspector.</summary>
+        public static string ItemName(ChartData chart, ChartItem item)
+        {
+            switch (item)
+            {
+                case ChartFeature f:
+                    if (f.Name.Length > 0) return f.Name;
+                    return f.IsArea ? "Rough area" : f.IsEncounter ? ChartIcons.Label(f.Icon) : "Unnamed location";
+                case ChartRoutePoint p:
+                    if (p.Name.Length > 0) return p.Name;
+                    var points = chart.Route.Contains(p) ? chart.Route : chart.SavedRouteOf(p)?.Points;
+                    return "Waypoint " + ((points?.IndexOf(p) ?? 0) + 1);
+                case ChartSavedRoute r: return r.Name;
+                case ChartLine l: return ColorLabel(l.Color) + " line";
+                case ChartMeasure _: return "Measure line";
+                case ChartWind w: return w.Label.Length > 0 ? w.Label : "Wind toward " + ChartGeometry.FormatDirection(w.Bearing);
+                case ChartSearch s: return s.Label.Length > 0 ? s.Label : "Search area";
+                case ChartNote n:
+                    if (n.Name.Length > 0) return n.Name;
+                    string first = n.Text.Split('\n')[0].Trim();
+                    return first.Length > 0 ? first : "Note";
+                case ChartDr d: return d.Label.Length > 0 ? d.Label : "DR position";
+                default: return "";
+            }
+        }
+
+        public static List<KeyValuePair<string, string>> ChartItems(ChartData chart, ChartUiState ui)
+        {
+            var items = new List<KeyValuePair<string, string>>();
+            string search = ui.ItemsSearch.Trim();
+            foreach (var item in ListedItems(chart))
+            {
+                string name = ItemName(chart, item);
+                if (search.Length == 0 || name.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0)
+                    items.Add(new KeyValuePair<string, string>(item.Id, name));
+            }
+            return items;
+        }
+
+        /// <summary>Every item the list shows; a saved route stands for its own waypoints.</summary>
+        private static IEnumerable<ChartItem> ListedItems(ChartData chart)
+        {
+            foreach (var item in chart.AllItems())
+                if (!(item is ChartRoutePoint point) || chart.Route.Contains(point)) yield return item;
+        }
+
+        private const float ItemsHeader = 150;
+
+        public static SheetRect ItemsList => new SheetRect(Right.X + 18, Right.Y + 16, Right.W - 36, Right.H - ItemsHeader - 32);
+
+        public static int ItemsRows => Math.Max(1, (int)(ItemsList.H / Row));
+
+        private static void ItemsPanel(List<SheetElement> list, ChartData chart, ChartUiState ui)
+        {
+            var panel = Right;
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = panel, Ink = Ink.Wash });
+            float x = panel.X + 18, w = panel.W - 36, top = panel.Top - 16;
+            var items = ChartItems(chart, ui);
+            int total = 0;
+            foreach (var _ in ListedItems(chart)) total++;
+            list.Add(Text(x, top, w, "Chart items", TitleText, Ink.Text));
+            list.Add(new SheetElement
+            {
+                Kind = SheetElement.Kinds.Text, Rect = new SheetRect(x, top - TitleText * 1.3f, w, TitleText * 1.3f), Size = SmallText, Ink = Ink.Muted, Right = true,
+                Text = total.ToString(CultureInfo.InvariantCulture)
+            });
+            top -= TitleText * 1.3f + 14;
+            list.Add(Field(ui, new SheetRect(x, top - ButtonHeight, w, ButtonHeight), "items-search", ui.ItemsSearch, false, "Search"));
+
+            var area = ItemsList;
+            int rows = ItemsRows;
+            ui.ItemsScroll = Math.Max(0, Math.Min(ui.ItemsScroll, items.Count - rows));
+            ListScrollBar(list, area, ui.ItemsScroll, rows, items.Count);
+            if (items.Count > rows) area.W -= ScrollBarWidth + 6;
+            float y = area.Top;
+            for (int i = ui.ItemsScroll; i < items.Count && i < ui.ItemsScroll + rows; i++)
+            {
+                list.Add(new SheetElement
+                {
+                    Kind = SheetElement.Kinds.Button, Rect = new SheetRect(area.X, y - Row, area.W, Row), Text = Fit(items[i].Value, area.W - 28, SmallText),
+                    Size = SmallText, Ink = Ink.Text, Frameless = true, On = chart.IsSelected(items[i].Key), Action = "item:" + items[i].Key
+                });
+                y -= Row;
+            }
+            if (items.Count == 0)
+                list.Add(Text(area.X, area.Top, area.W, total == 0 ? "Nothing charted yet." : "No items match.", SmallText, Ink.Muted));
+        }
+
+        private static float LabelledField(List<SheetElement> list, ChartUiState ui, float x, float top, float w, string label, string field, string value, string placeholder = null)
+        {
+            list.Add(Text(x, top, w, label, SmallText, Ink.Muted));
+            top -= SmallText * 1.3f + 4;
+            list.Add(Field(ui, new SheetRect(x, top - ButtonHeight, w, ButtonHeight), field, value, multiline: false, placeholder: placeholder));
+            return top - ButtonHeight - 12;
+        }
+
+        // --- Island library: desktop's island dialog, over the map. It applies to a selected location or search.
+
+        /// <summary>The selected item the island and boat libraries apply to: a location or a search area.</summary>
+        public static ChartItem LibraryTarget(ChartData chart) => chart.PrimaryItem is ChartFeature || chart.PrimaryItem is ChartSearch ? chart.PrimaryItem : null;
+
+        public static string[] BoatIdsOf(ChartItem item) => item is ChartFeature f ? f.BoatIds : item is ChartSearch s ? s.BoatIds : new string[0];
+
+        /// <summary>The island an item shows: a location's chosen or named island, a search's island being looked for.</summary>
+        public static IslandCatalog.Island IslandOf(ChartItem item) =>
+            item is ChartFeature f ? IslandCatalog.Shown(f) : item is ChartSearch s && s.ShowIsland ? IslandCatalog.Find(s.IslandId) : null;
+
+        public static SheetRect LibraryBox(ChartData chart)
+        {
+            var map = Map(chart);
+            return new SheetRect(map.X + 16, map.Y + 16, map.W - 32, map.H - 32);
+        }
+
+        private const float LibraryHeader = 300;
+
+        public static SheetRect LibraryList(ChartData chart)
+        {
+            var box = LibraryBox(chart);
+            return new SheetRect(box.X + 20, box.Y + 20 + ButtonHeight + 14, box.W - 40, box.H - LibraryHeader - ButtonHeight - 34);
+        }
+
+        public static List<IslandCatalog.Island> LibraryIslands(ChartUiState ui)
+        {
+            var found = new List<IslandCatalog.Island>();
+            string search = ui.LibrarySearch.Trim();
+            foreach (var island in IslandCatalog.All)
+            {
+                if (island.Secret && !ui.LibrarySecrets) continue;
+                if (ui.LibraryRegion != null && island.Group != ui.LibraryRegion) continue;
+                if (search.Length > 0 && island.Name.IndexOf(search, StringComparison.OrdinalIgnoreCase) < 0 &&
+                    island.Group.IndexOf(search, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                found.Add(island);
+            }
+            return found;
+        }
+
+        public static List<string> Regions()
+        {
+            var regions = new List<string>();
+            foreach (var island in IslandCatalog.All)
+                if (!regions.Contains(island.Group)) regions.Add(island.Group);
+            return regions;
+        }
+
+        public static int LibraryRows(ChartData chart) => Math.Max(1, (int)(LibraryList(chart).H / Row));
+
+        private static void IslandLibrary(List<SheetElement> list, ChartData chart, ChartUiState ui)
+        {
+            var box = LibraryBox(chart);
+            int start = list.Count;
+            var target = LibraryTarget(chart);
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = box, Ink = Ink.Sheet });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = box, Ink = Ink.Line });
+            float x = box.X + 20, w = box.W - 40, top = box.Top - 16;
+            list.Add(Text(x, top, w, "Island library", SmallText, Ink.Muted));
+            top -= SmallText * 1.3f;
+            list.Add(Text(x, top, w, "Choose an island outline", TitleText, Ink.Text));
+            top -= TitleText * 1.3f + 6;
+            if (target == null) list.Add(Text(x, top, w, "Select a location first to apply an outline.", SmallText, Ink.Muted));
+            top -= SmallText * 1.3f + 8;
+            float half = (w - 14) / 2;
+            list.Add(Field(ui, new SheetRect(x, top - ButtonHeight, half, ButtonHeight), "search", ui.LibrarySearch, false, "Search islands"));
+            list.Add(Button(new SheetRect(x + half + 14, top - ButtonHeight, half, ButtonHeight), Fit(ui.LibraryRegion ?? "All regions", half - 20, SmallText), "region"));
+            top -= ButtonHeight + 8;
+            list.Add(Check("Show secret islands", "secrets", ui.LibrarySecrets, new SheetRect(x, top - Row, w, Row)));
+
+            var area = LibraryList(chart);
+            var islands = LibraryIslands(ui);
+            int rows = LibraryRows(chart);
+            ui.LibraryScroll = Math.Max(0, Math.Min(ui.LibraryScroll, islands.Count - rows));
+            ListScrollBar(list, area, ui.LibraryScroll, rows, islands.Count);
+            if (islands.Count > rows) area.W -= ScrollBarWidth + 6;
+            float y = area.Top;
+            // The island the item shows, chosen or named after, as desktop marks it.
+            string current = IslandOf(target)?.Id;
+            for (int i = ui.LibraryScroll; i < islands.Count && i < ui.LibraryScroll + rows; i++)
+            {
+                var island = islands[i];
+                var row = new SheetRect(area.X, y - Row, area.W, Row);
+                list.Add(new SheetElement { Kind = SheetElement.Kinds.Button, Rect = row, Text = Fit(island.Name, area.W - 40 - MeasureText(island.Group ?? "", SmallText * 0.8f), SmallText), Size = SmallText, Action = target != null ? "island:" + island.Id : null, On = island.Id == current, Frameless = true, Ink = Ink.Text });
+                list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(area.X, y - Row, area.W - 12, Row), Text = island.Group, Size = SmallText * 0.8f, Ink = Ink.Muted, Right = true });
+                y -= Row;
+            }
+            if (islands.Count == 0) list.Add(Text(area.X, area.Top, area.W, "No islands match.", SmallText, Ink.Muted));
+            list.Add(Button(new SheetRect(x, box.Y + 20, 260, ButtonHeight), "Use no outline", current != null ? "island:" : null));
+            list.Add(Button(new SheetRect(box.Right - 20 - 140, box.Y + 20, 140, ButtonHeight), "Close", "library-close"));
+            for (int i = start; i < list.Count; i++) list[i].Overlay = true;
+        }
+
+        // --- Boat library: desktop's boat dialog, over the map. Clicking a boat adds or removes it.
+
+        private const float BoatRow = 64, BoatHeader = 250;
+
+        public static SheetRect BoatList(ChartData chart)
+        {
+            var box = LibraryBox(chart);
+            return new SheetRect(box.X + 20, box.Y + 20 + ButtonHeight + 14, box.W - 40, box.H - BoatHeader - ButtonHeight - 34);
+        }
+
+        public static List<BoatCatalog.Boat> LibraryBoats(ChartUiState ui)
+        {
+            var found = new List<BoatCatalog.Boat>();
+            string search = ui.BoatSearch.Trim();
+            foreach (var boat in BoatCatalog.All)
+            {
+                if (ui.BoatProvider != null && boat.Provider != ui.BoatProvider) continue;
+                if (search.Length > 0 && (boat.Name + " " + boat.Provider + " " + boat.Size).IndexOf(search, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                found.Add(boat);
+            }
+            return found;
+        }
+
+        public static int BoatRows(ChartData chart) => Math.Max(1, (int)(BoatList(chart).H / BoatRow));
+
+        private static void BoatLibrary(List<SheetElement> list, ChartData chart, ChartUiState ui)
+        {
+            var box = LibraryBox(chart);
+            int start = list.Count;
+            var target = LibraryTarget(chart);
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = box, Ink = Ink.Sheet });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = box, Ink = Ink.Line });
+            float x = box.X + 20, w = box.W - 40, top = box.Top - 16;
+            list.Add(Text(x, top, w, "Boat library", SmallText, Ink.Muted));
+            top -= SmallText * 1.3f;
+            list.Add(Text(x, top, w, target is ChartSearch ? "Mark boats at the search centre" : "Mark boats at this location", TitleText, Ink.Text));
+            top -= TitleText * 1.3f + 6;
+            string name = target != null ? ItemName(chart, target) : null;
+            list.Add(Text(x, top, w, target == null ? "Select a location first, then choose the boats that are there."
+                : Fit("Mark the boats currently at " + (target is ChartSearch ? "the centre of " + name : name) + ".", w, SmallText), SmallText, Ink.Muted));
+            top -= SmallText * 1.3f + 8;
+            float half = (w - 14) / 2;
+            list.Add(Field(ui, new SheetRect(x, top - ButtonHeight, half, ButtonHeight), "boat-search", ui.BoatSearch, false, "Search boats"));
+            list.Add(Button(new SheetRect(x + half + 14, top - ButtonHeight, half, ButtonHeight), ui.BoatProvider ?? "All sources", "boat-provider"));
+
+            var area = BoatList(chart);
+            var boats = LibraryBoats(ui);
+            int rows = BoatRows(chart);
+            ui.BoatScroll = Math.Max(0, Math.Min(ui.BoatScroll, boats.Count - rows));
+            ListScrollBar(list, area, ui.BoatScroll, rows, boats.Count);
+            if (boats.Count > rows) area.W -= ScrollBarWidth + 6;
+            float y = area.Top;
+            var current = BoatIdsOf(target);
+            for (int i = ui.BoatScroll; i < boats.Count && i < ui.BoatScroll + rows; i++)
+            {
+                var boat = boats[i];
+                var row = new SheetRect(area.X, y - BoatRow, area.W, BoatRow);
+                list.Add(new SheetElement { Kind = SheetElement.Kinds.Button, Rect = row, Text = "", Size = SmallText, Frameless = true, On = Array.IndexOf(current, boat.Id) >= 0, Action = target != null ? "boat:" + boat.Id : null, Ink = Ink.Text });
+                list.Add(new SheetElement { Kind = SheetElement.Kinds.Boat, Rect = new SheetRect(row.X + 10, row.Y + 8, 100, 48), Text = boat.Id, Ink = Ink.Text });
+                // Name over source and size, so the two never run into each other when both side panels narrow the list.
+                list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(row.X + 126, row.CenterY, row.W - 138, SmallText * 1.05f), Text = boat.Name, Size = SmallText, Ink = Ink.Text });
+                list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(row.X + 126, row.CenterY - SmallText * 0.9f, row.W - 138, SmallText * 0.9f), Text = boat.Provider + " · " + boat.Size, Size = SmallText * 0.75f, Ink = Ink.Muted });
+                y -= BoatRow;
+            }
+            if (boats.Count == 0) list.Add(Text(area.X, area.Top, area.W, "No boats match these filters.", SmallText, Ink.Muted));
+            list.Add(Button(new SheetRect(x, box.Y + 20, 300, ButtonHeight), "Remove all boats", current.Length > 0 ? "boats-clear" : null));
+            list.Add(Button(new SheetRect(box.Right - 20 - 140, box.Y + 20, 140, ButtonHeight), "Done", "boats-close"));
+            for (int i = start; i < list.Count; i++) list[i].Overlay = true;
+        }
+
+        // --- Helpers
+
+        /// <summary>To the nearest hundredth of a degree; anything finer is more than a navigator would chart.</summary>
+        public static string FormatDegrees(double value) => value.ToString("0.00", CultureInfo.InvariantCulture);
+
+        /// <summary>A number as typed back into a box: up to two decimals, without trailing zeros.</summary>
+        public static string FormatNumber(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+
+        public static double MeasureNm(ChartMeasure line) =>
+            Math.Sqrt((line.EndLon - line.Lon) * (line.EndLon - line.Lon) + (line.EndLat - line.Lat) * (line.EndLat - line.Lat)) * ChartData.MilesPerDegree;
+
+        public static double MeasureBearing(ChartMeasure line) =>
+            (Math.Atan2(line.EndLon - line.Lon, line.EndLat - line.Lat) * 180 / Math.PI + 360) % 360;
+
+        /// <summary>Whole miles: a chart measured by hand is no finer than that.</summary>
+        public static string FormatNm(double nm) => Math.Round(nm).ToString("#,0", CultureInfo.InvariantCulture);
+
+        public static string FormatBearing(double degrees)
+        {
+            int rounded = (int)Math.Round(degrees) % 360;
+            return rounded.ToString("000", CultureInfo.InvariantCulture) + "° " + ChartGeometry.CompassPoint(degrees);
+        }
+
+        public static string FormatDuration(double hours)
+        {
+            if (double.IsNaN(hours) || double.IsInfinity(hours) || hours <= 0) return "—";
+            int minutes = (int)Math.Round(hours * 60), days = minutes / 1440, h = minutes % 1440 / 60, m = minutes % 60;
+            return days > 0 ? days + "d " + h + "h" : h > 0 ? h + "h " + m.ToString("00", CultureInfo.InvariantCulture) + "m" : m + "m";
+        }
+
+        public static bool TryParseDegrees(string text, double limit, out double value) =>
+            double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out value) && Math.Abs(value) <= limit;
+
+        /// <summary>Shortens text with an ellipsis to fit a width.</summary>
+        /// <summary>
+        /// A scroll bar: a shaded track with a dark thumb, plain enough to see in any light. Shown is the fraction
+        /// of the list in view, position how far down it is scrolled (0 to 1).
+        /// </summary>
+        private static void ScrollBar(List<SheetElement> list, float x, float top, float height, float shown, float position)
+        {
+            float thumb = Math.Max(40, height * Math.Min(1, shown));
+            float thumbTop = top - (height - thumb) * Math.Max(0, Math.Min(1, position));
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = new SheetRect(x, top - height, ScrollBarWidth, height), Ink = Ink.Shade });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = new SheetRect(x, thumbTop - thumb, ScrollBarWidth, thumb), Ink = Ink.Text });
+        }
+
+        private const float ScrollBarWidth = 8;
+
+        /// <summary>The bar beside a list of rows, when it has more rows than fit.</summary>
+        private static void ListScrollBar(List<SheetElement> list, SheetRect area, int first, int rows, int total)
+        {
+            if (total <= rows) return;
+            ScrollBar(list, area.Right - ScrollBarWidth, area.Top, area.H, (float)rows / total, (float)first / (total - rows));
+        }
+
+        public static string Fit(string text, float width, float size)
+        {
+            int max = Math.Max(1, (int)(width / (size * CharWidth)));
+            return text.Length <= max ? text : text.Substring(0, Math.Max(0, max - 1)) + "…";
+        }
+
+        /// <summary>Breaks text into lines that fit a width, keeping words whole where it can.</summary>
+        /// <summary>How wide text is at a size, in sheet pixels: the game's font once the chart has been drawn, an estimate before.</summary>
+        public static Func<string, float, float> MeasureText
+        {
+            get => measureText;
+            set { measureText = value; letterWidths.Clear(); }
+        }
+        private static Func<string, float, float> measureText = (text, size) => text.Length * size * CharWidth;
+
+        private static readonly Dictionary<char, float> letterWidths = new Dictionary<char, float>();
+
+        /// <summary>A letter's width at a size, measured once at size one (widths scale with size).</summary>
+        private static float LetterWidth(char c, float size)
+        {
+            if (!letterWidths.TryGetValue(c, out float unit)) letterWidths[c] = unit = MeasureText(c.ToString(), 1);
+            return unit * size;
+        }
+
+        public static List<string> Wrap(string text, float width, float size)
+        {
+            var lines = new List<string>();
+            // One pass along each paragraph, adding up letter widths and breaking at the last space before the
+            // width runs out, so long notes stay quick to wrap.
+            foreach (var paragraph in text.Split('\n'))
+            {
+                int start = 0, space = -1;
+                float run = 0;
+                for (int i = 0; i < paragraph.Length; i++)
+                {
+                    if (paragraph[i] == ' ') space = i;
+                    run += LetterWidth(paragraph[i], size);
+                    if (run <= width || i == start) continue;
+                    int cut = space > start ? space : i;
+                    lines.Add(paragraph.Substring(start, cut - start));
+                    start = cut;
+                    while (start < paragraph.Length && paragraph[start] == ' ') start++;
+                    space = -1;
+                    run = 0;
+                    for (int k = start; k <= i; k++) run += LetterWidth(paragraph[k], size);
+                }
+                lines.Add(paragraph.Substring(Math.Min(start, paragraph.Length)));
+            }
+            return lines;
+        }
+
+        /// <summary>
+        /// The grid's spacing in degrees: whole degrees, as on Sailwind's own charts, at every zoom where a degree
+        /// fits on the map; finer steps only once zoomed in past that. Lines never thin out as you zoom out.
+        /// </summary>
+        public static double GridStep(double zoom)
+        {
+            double[] steps = { 1, 0.5, 0.25, 0.1, 0.05, 0.02, 0.01 };
+            foreach (double step in steps)
+                if (step * zoom < 700) return step;
+            return 0.01;
+        }
+
+        public static string FormatGridLabel(double degrees, bool latitude, double step)
+        {
+            string hemisphere = latitude ? (degrees >= 0 ? "N" : "S") : (degrees >= 0 ? "E" : "W");
+            string format = step >= 1 ? "0" : step >= 0.1 ? "0.0#" : "0.0##";
+            return Math.Abs(degrees).ToString(format, CultureInfo.InvariantCulture) + "°" + hemisphere;
+        }
+
+        private static SheetElement Text(float left, float top, float width, string text, float size, Ink ink) =>
+            new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(left, top - size * 1.3f, width, size * 1.3f), Text = text, Size = size, Ink = ink };
+
+        private static SheetElement Button(SheetRect rect, string label, string action, bool on = false) =>
+            new SheetElement { Kind = SheetElement.Kinds.Button, Rect = rect, Text = label, Size = SmallText, Ink = action == null ? Ink.Muted : Ink.Text, Center = true, Action = action, On = on };
+
+        private static SheetElement Entry(string label, string action) =>
+            new SheetElement { Kind = SheetElement.Kinds.Button, Text = label, Size = SmallText, Ink = action == null ? Ink.Muted : Ink.Text, Action = action, Frameless = true };
+
+        private static SheetElement Check(string label, string action, bool on, SheetRect rect = default) =>
+            new SheetElement { Kind = SheetElement.Kinds.Check, Rect = rect, Text = label, Size = SmallText, Ink = Ink.Text, Action = action, On = on };
+
+        private static SheetElement Field(ChartUiState ui, SheetRect rect, string name, string value, bool multiline, string placeholder = null)
+        {
+            bool focused = ui.FocusedField == name;
+            return new SheetElement
+            {
+                Kind = SheetElement.Kinds.Field, Rect = rect, Size = SmallText, Action = "field:" + name, On = focused,
+                Text = focused ? ui.FieldText : value ?? "", Multiline = multiline, Placeholder = placeholder, Ink = Ink.Text,
+                AllSelected = focused && ui.FieldAllSelected
+            };
+        }
+
+        internal sealed class Label
+        {
+            public string Id, Text;
+            public SheetRect Box;
+            /// <summary>Selected labels are kept first, then names of places and waypoints, then the rest.</summary>
+            public bool Selected, Name;
+            /// <summary>The Map menu's island names, which give way to everything charted.</summary>
+            public bool Faint;
+            /// <summary>Among faint names, lower ranks are kept first (capitals, then standalone islands).</summary>
+            public int Rank;
+        }
+
+        /// <summary>
+        /// Which map labels to draw: desktop's rule, selected labels first, then in chart order, each kept only if
+        /// it does not cover one already kept. Gentler than desktop: labels may overlap by a fifth of their height
+        /// and a little of their length before one gives way.
+        /// </summary>
+        public static HashSet<string> VisibleLabels(List<Label> labels)
+        {
+            var ranked = new List<Label>(labels.FindAll(l => l.Selected));
+            ranked.AddRange(labels.FindAll(l => !l.Selected && l.Name && !l.Faint));
+            ranked.AddRange(labels.FindAll(l => !l.Selected && !l.Name && !l.Faint));
+            for (int rank = 0; rank <= 2; rank++)
+                ranked.AddRange(labels.FindAll(l => !l.Selected && l.Faint && Math.Min(l.Rank, 2) == rank));
+            var kept = new List<Label>();
+            var visible = new HashSet<string>();
+            foreach (var label in ranked)
+            {
+                bool covered = kept.Exists(other =>
+                    Math.Min(label.Box.Right, other.Box.Right) - Math.Max(label.Box.X, other.Box.X) > 16 &&
+                    Math.Min(label.Box.Top, other.Box.Top) - Math.Max(label.Box.Y, other.Box.Y) > label.Box.H * 0.2f);
+                if (covered) continue;
+                kept.Add(label);
+                visible.Add(label.Id);
+            }
+            return visible;
+        }
+
+        /// <summary>The top-most clickable element under the point, or null.</summary>
+        public static SheetElement Hit(List<SheetElement> elements, double x, double y)
+        {
+            for (int i = elements.Count - 1; i >= 0; i--)
+            {
+                var e = elements[i];
+                if (!e.Rect.Contains(x, y)) continue;
+                if (e.Kind == SheetElement.Kinds.Button || e.Kind == SheetElement.Kinds.Field || e.Kind == SheetElement.Kinds.Check) return e;
+                if (e.Overlay && e.Kind == SheetElement.Kinds.Fill) return null; // a menu's or the library's margin hides what lies under it
+            }
+            return null;
+        }
+
+        /// <summary>Whether the point is on the menu bar, a panel, a menu, a popout or a library rather than the map.</summary>
+        public static bool OnInterface(List<SheetElement> elements, double x, double y)
+        {
+            if (Bar.Contains(x, y)) return true;
+            foreach (var e in elements)
+                if ((e.Kind == SheetElement.Kinds.Fill || e.Overlay) && e.Rect.Contains(x, y)) return true;
+            return false;
+        }
+    }
+}

@@ -1,0 +1,109 @@
+using System;
+using BepInEx;
+using BepInEx.Configuration;
+using BepInEx.Logging;
+using HarmonyLib;
+
+namespace ChartroomAtSea
+{
+    [BepInPlugin(Guid, Name, Version)]
+    public sealed class Plugin : BaseUnityPlugin
+    {
+        public const string Guid = "com.skeptic043.sailwind.chartroomatsea";
+        public const string Name = "Chartroom at Sea";
+        public const string Version = "0.2.5";
+
+        internal static ManualLogSource Log;
+        // Sailwind plays one game per launch (quitting exits the game). A new game starts with no charts; loading
+        // a save replaces them with the save's own in LoadModData, before any loaded parchment draws itself.
+        internal static readonly ChartStore Store = new ChartStore();
+
+        /// <summary>Opens and closes a parchment's chart. E is free by default: Sailwind binds it to nothing in use.</summary>
+        internal static ConfigEntry<KeyboardShortcut> ChartKey;
+        /// <summary>The chart tool right click uses, whichever tool is picked for left click.</summary>
+        internal static ConfigEntry<string> RightClickTool;
+        /// <summary>Shows the Map menu, whose layers reveal where things really are. Off by default.</summary>
+        internal static ConfigEntry<bool> MapMenu;
+        /// <summary>The ink for selected items and switched-on options, as a hex colour.</summary>
+        internal static ConfigEntry<UnityEngine.Color> HighlightColor;
+
+        private void Awake()
+        {
+            Log = Logger;
+            ChartKey = Config.Bind("Controls", "Chart key", new KeyboardShortcut(UnityEngine.KeyCode.E),
+                "Opens the chart of the parchment you are looking at, and puts it down again.");
+            RightClickTool = Config.Bind("Controls", "Right click tool", "Measure",
+                new ConfigDescription("The chart tool right click uses while the chart is open. Middle click always moves the chart.",
+                    new AcceptableValueList<string>("Measure", "Add location", "Select & pan", "Add note", "Encounter", "Plot route", "Rough area", "Search area", "Add wind")));
+            MapMenu = Config.Bind("Chart", "Enable map menu", false,
+                "Adds the Map menu to the chart which shows options to display real map locations");
+            HighlightColor = Config.Bind("Chart", "Highlight color", ChartRenderer.DefaultHighlight, "Changes highlight color"); // a colour picker in Configuration Manager, saved as hex
+            ChartRenderer.Highlight = HighlightColor.Value;
+            HighlightColor.SettingChanged += (_, __) =>
+            {
+                ChartRenderer.Highlight = HighlightColor.Value;
+                foreach (var parchment in UnityEngine.Object.FindObjectsOfType<ChartParchment>()) parchment.Redraw();
+            };
+            GameWorld.Install();
+            ChartShops.Install();
+            ChartMap.Enabled = MapMenu.Value;
+            MapMenu.SettingChanged += (_, __) =>
+            {
+                ChartMap.Enabled = MapMenu.Value; // the map islands show only while the Map menu is on
+                foreach (var parchment in UnityEngine.Object.FindObjectsOfType<ChartParchment>()) parchment.Redraw();
+            };
+            var harmony = new Harmony(Guid);
+            Patch(harmony, typeof(PrefabsDirectory), "Start", nameof(Patches.DirectoryStartPrefix), prefix: true);
+            Patch(harmony, typeof(SaveLoadManager), "LoadModData", nameof(Patches.LoadModDataPostfix), prefix: false);
+            Patch(harmony, typeof(SaveLoadManager), "SaveModData", nameof(Patches.SaveModDataPrefix), prefix: true);
+            Patch(harmony, typeof(StartMenu), "LateUpdate", nameof(Patches.StartMenuLateUpdatePrefix), prefix: true);
+            Patch(harmony, typeof(InventoryHotkeys), "Update", nameof(Patches.InventoryHotkeysPrefix), prefix: true);
+            DesktopLinkProbe.Start();
+        }
+
+        private static void Patch(Harmony harmony, Type type, string method, string patch, bool prefix)
+        {
+            var original = AccessTools.DeclaredMethod(type, method);
+            if (original == null)
+            {
+                Log.LogError(type.Name + "." + method + " was not found, so part of Chartroom at Sea will not work.");
+                return;
+            }
+            var hook = new HarmonyMethod(AccessTools.Method(typeof(Patches), patch));
+            if (prefix) harmony.Patch(original, prefix: hook);
+            else harmony.Patch(original, postfix: hook);
+        }
+
+        private static class Patches
+        {
+            internal static void DirectoryStartPrefix(PrefabsDirectory __instance) => Guard(() => { ParchmentTemplate.Register(__instance); ChartShops.StockLoaded(); });
+
+            internal static void LoadModDataPostfix() => Guard(() =>
+            {
+                string text = null;
+                GameState.modData?.TryGetValue(ChartStore.Key, out text);
+                string error = Store.Load(text);
+                if (error != null)
+                    Log.LogError("Charts in this save could not be read (" + error + "). They are left untouched and new chart edits will not be saved.");
+            });
+
+            internal static void SaveModDataPrefix() => Guard(() => Store.WriteTo(GameState.modData));
+
+            // Escape at the chart puts it down; the settings menu opens only when no chart is open.
+            internal static bool StartMenuLateUpdatePrefix()
+            {
+                try { return !ChartMode.ConsumeEscape(); }
+                catch (Exception error) { Log.LogError(error); return true; }
+            }
+
+            // The number keys swap inventory slots even with the cursor out; while a chart is open they are typing.
+            internal static bool InventoryHotkeysPrefix() => !ChartMode.Current;
+
+            private static void Guard(Action action)
+            {
+                try { action(); }
+                catch (Exception error) { Log.LogError(error); }
+            }
+        }
+    }
+}

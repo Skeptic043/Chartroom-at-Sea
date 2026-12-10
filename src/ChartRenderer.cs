@@ -1,0 +1,1161 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace ChartroomAtSea
+{
+    /// <summary>
+    /// Draws a chart into a parchment's texture as ink on a transparent sheet, so the parchment's own paper, stains
+    /// and torn edges show through. One hidden stage, far below the world and seen only by its own camera, is reused
+    /// for every parchment. It renders only when a chart changes.
+    /// </summary>
+    internal static class ChartRenderer
+    {
+        private const int MapLayer = 29, UiLayer = 30; // unnamed in Sailwind's layer list
+        private static readonly Vector3 StageOrigin = new Vector3(0f, -60000f, 0f);
+
+        // Depths on the stage; the camera looks along +z from -10, so a more negative depth draws on top.
+        private const float MapDepth = 0f, HaloDepth = -1f, LabelDepth = -1.5f;
+        private const float UiDepth = -2f, UiTextDepth = -3f, OverlayDepth = -4f, OverlayTextDepth = -5f;
+
+        private static GameObject stage;
+        private static Camera camera;
+        private static Mesh mapMesh, uiMesh, overlayMesh;
+        private static Material fillMaterial;
+        /// <summary>
+        /// Dark writing. The font's own material blends a letter's alpha into the chart twice over, so the soft
+        /// edges of every letter came out mostly clear and the parchment showed through the ink. Sprites/Default
+        /// blends as the fills do (premultiplied), so the letters keep their full strength. It takes its colour
+        /// from the font texture, which holds only alpha, so it is used for the dark inks alone.
+        /// </summary>
+        private static Material inkTextMaterial;
+        private static Font font;
+        private static readonly List<TextMesh> mapTexts = new List<TextMesh>(), uiTexts = new List<TextMesh>();
+        private static int mapTextsUsed, uiTextsUsed;
+
+        public static RenderTexture CreateTexture()
+        {
+            var texture = new RenderTexture(SheetLayout.Width, SheetLayout.Height, 16, RenderTextureFormat.ARGB32)
+            {
+                useMipMap = true,
+                autoGenerateMips = true,
+                antiAliasing = 1,
+                filterMode = FilterMode.Trilinear,
+                anisoLevel = 4,
+                wrapMode = TextureWrapMode.Clamp
+            };
+            texture.Create();
+            return texture;
+        }
+
+        /// <summary>
+        /// Draws the chart. While it is open (ui is given) the menus and panels show as the player left them;
+        /// otherwise the map takes the whole sheet, which is what anyone glancing at the parchment wants to see.
+        /// </summary>
+        public static void Render(RenderTexture target, ChartData chart, ChartUiState ui)
+        {
+            EnsureStage();
+            mapTextsUsed = uiTextsUsed = 0;
+            var map = ui != null ? SheetLayout.Map(chart) : new SheetRect(SheetLayout.Margin, SheetLayout.Margin,
+                SheetLayout.Width - 2 * SheetLayout.Margin, SheetLayout.Height - 2 * SheetLayout.Margin);
+
+            var fills = new MeshBuilder();
+            pendingLabels.Clear();
+            labelBoxes.Clear();
+            if (chart.Layer("grid")) DrawGrid(fills, chart, map);
+            DrawMapIslands(fills, chart, map);
+            // Desktop's drawing order: areas and searches under winds and routes, places and notes on top.
+            foreach (var feature in chart.Features)
+                if (feature.IsArea && chart.Shown(feature)) DrawArea(fills, chart, map, feature, chart.IsSelected(feature.Id));
+            foreach (var search in chart.Searches)
+                if (chart.Shown(search)) DrawSearch(fills, chart, map, search, chart.IsSelected(search.Id));
+            foreach (var wind in chart.Winds)
+                if (chart.Shown(wind)) DrawWind(fills, chart, map, wind, chart.IsSelected(wind.Id));
+            DrawSavedRoutes(fills, chart, map);
+            DrawRoute(fills, chart, map);
+            foreach (var position in chart.DrPositions)
+                if (chart.Shown(position)) DrawDr(fills, chart, map, position, chart.IsSelected(position.Id));
+            DrawLocations(fills, chart, map);
+            foreach (var note in chart.Notes)
+                if (chart.Shown(note)) DrawNote(fills, chart, map, note, chart.IsSelected(note.Id) || ui?.OpenNote == note.Id);
+            if (ui?.AreaDraft != null && ui.AreaDraft.RangeNm > 0) DrawArea(fills, chart, map, ui.AreaDraft, true);
+            if (ui?.SearchDraft != null)
+            {
+                DrawSearch(fills, chart, map, ui.SearchDraft, true);
+                if (ui.SearchDraftSnapped)
+                {
+                    var centre = ChartGeometry.SearchCentre(ui.SearchDraft);
+                    fills.Ring(At(chart, map, centre.Lon, centre.Lat), 6 * S, 1.5f * S, Color(Ink.Accent));
+                }
+            }
+            if (ui?.WindDraft != null) DrawWind(fills, chart, map, ui.WindDraft, true);
+            if (chart.Measure != null && chart.Layer("measure") && !(ui?.Measuring ?? false))
+                DrawMeasure(fills, chart, map, chart.Measure.Lon, chart.Measure.Lat, chart.Measure.EndLon, chart.Measure.EndLat, chart.IsSelected(chart.Measure.Id));
+            foreach (var line in chart.Lines)
+                if (chart.Shown(line)) DrawKeptLine(fills, chart, map, line, chart.IsSelected(line.Id));
+            if (ui != null && ui.Measuring)
+                DrawMeasure(fills, chart, map, ui.MeasureLon, ui.MeasureLat, ui.MeasureEndLon, ui.MeasureEndLat, true);
+            PlaceLabels();
+            if (ui?.Marquee is SheetRect box)
+            {
+                fills.Rect(box, Color(Ink.Wash));
+                fills.Frame(box, 2, Color(Ink.Line));
+            }
+            fills.Apply(mapMesh);
+
+            var under = new MeshBuilder();
+            var over = new MeshBuilder();
+            under.Frame(map, 3, Color(Ink.Line));
+            if (ui != null)
+                foreach (var element in SheetLayout.Build(chart, ui))
+                    DrawElement(element, element.Overlay ? over : under);
+            under.Apply(uiMesh);
+            over.Apply(overlayMesh);
+            HideUnused();
+            inkTextMaterial.mainTexture = font.material.mainTexture; // the font's letters are rebuilt as new ones are needed
+
+            // The map through a viewport the size of the map, which cuts islands and labels off at its edge; then
+            // the frame, panels and menus over the whole sheet.
+            camera.targetTexture = target;
+            camera.cullingMask = 1 << MapLayer;
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.rect = new Rect(0, 0, 1, 1);
+            Aim(new SheetRect(0, 0, SheetLayout.Width, SheetLayout.Height));
+            camera.cullingMask = 0;
+            camera.Render(); // clears the whole sheet
+            camera.cullingMask = 1 << MapLayer;
+            camera.clearFlags = CameraClearFlags.Nothing;
+            camera.rect = new Rect(map.X / SheetLayout.Width, map.Y / SheetLayout.Height, map.W / SheetLayout.Width, map.H / SheetLayout.Height);
+            Aim(map);
+            camera.Render();
+            camera.cullingMask = 1 << UiLayer;
+            camera.rect = new Rect(0, 0, 1, 1);
+            Aim(new SheetRect(0, 0, SheetLayout.Width, SheetLayout.Height));
+            camera.Render();
+            camera.targetTexture = null;
+        }
+
+        private static void Aim(SheetRect area)
+        {
+            camera.transform.localPosition = new Vector3(area.CenterX, area.CenterY, -10f);
+            camera.orthographicSize = area.H / 2f;
+            camera.aspect = area.W / area.H;
+        }
+
+        // --- Interface
+
+        private static void DrawElement(SheetElement e, MeshBuilder mesh)
+        {
+            bool overlay = e.Overlay;
+            var r = e.Rect;
+            switch (e.Kind)
+            {
+                case SheetElement.Kinds.Fill:
+                    mesh.Rect(r, Color(e.Ink));
+                    break;
+                case SheetElement.Kinds.Frame:
+                    mesh.Frame(r, 2, Color(e.Ink));
+                    break;
+                case SheetElement.Kinds.Boat:
+                    DrawBoat(mesh, BoatCatalog.Find(e.Text), r, false, 2.2f, true);
+                    break;
+                case SheetElement.Kinds.Text:
+                    // Panel text never runs past its column onto the chart or the next column: a label too long for
+                    // the game's font is set a little smaller so it still reads in full.
+                    float textSize = FitSize(e.Text, r.W, e.Size);
+                    string fitted = FitLines(e.Text, r.W, textSize);
+                    if (e.Center) Text(fitted, r.CenterX, r.CenterY, textSize, e.Ink, TextAnchor.MiddleCenter, overlay);
+                    else if (e.Right) Text(fitted, r.Right, r.CenterY, textSize, e.Ink, TextAnchor.MiddleRight, overlay);
+                    else Text(fitted, r.X, r.Top, textSize, e.Ink, TextAnchor.UpperLeft, overlay);
+                    break;
+                case SheetElement.Kinds.Button:
+                    if (e.On) mesh.Rect(r, Color(Ink.Shade));
+                    if (!e.Frameless) mesh.Frame(r, 2, Color(e.Action == null ? Ink.Disabled : Ink.Line));
+                    var buttonInk = e.Action == null ? Ink.Disabled : e.Ink;
+                    if (e.Frameless) Text(FitText(e.Text, r.W - 28, e.Size), r.X + 14, r.CenterY, e.Size, buttonInk, TextAnchor.MiddleLeft, overlay);
+                    else
+                    {
+                        float buttonSize = FitSize(e.Text, r.W - 16, e.Size);
+                        Text(FitText(e.Text, r.W - 16, buttonSize), r.CenterX, r.CenterY, buttonSize, buttonInk, TextAnchor.MiddleCenter, overlay);
+                    }
+                    break;
+                case SheetElement.Kinds.Check:
+                    var tick = new SheetRect(r.X + 4, r.CenterY - 13, 26, 26);
+                    var checkInk = e.Action == null ? Ink.Disabled : e.Ink;
+                    mesh.Frame(tick, 2, Color(e.Action == null ? Ink.Disabled : Ink.Line));
+                    if (e.On) mesh.Rect(new SheetRect(tick.X + 5, tick.Y + 5, tick.W - 10, tick.H - 10), Color(Ink.Text));
+                    float checkSize = FitSize(e.Text, r.W - 48, e.Size);
+                    Text(FitText(e.Text, r.W - 48, checkSize), r.X + 44, r.CenterY, checkSize, checkInk, TextAnchor.MiddleLeft, overlay);
+                    break;
+                case SheetElement.Kinds.Field:
+                    mesh.Rect(r, Color(e.On ? Ink.Paper : Ink.Wash));
+                    mesh.Frame(r, 2, Color(e.On ? Ink.Accent : Ink.Line));
+                    DrawFieldText(e, overlay, mesh);
+                    break;
+            }
+        }
+
+        private static void DrawFieldText(SheetElement e, bool overlay, MeshBuilder mesh)
+        {
+            var r = e.Rect;
+            float pad = 10, width = r.W - 2 * pad;
+            if (e.Text.Length == 0 && !e.On)
+            {
+                if (e.Placeholder != null) Text(FitText(e.Placeholder, width, e.Size), r.X + pad, r.CenterY, e.Size, Ink.Muted, TextAnchor.MiddleLeft, overlay);
+                return;
+            }
+            if (!e.Multiline)
+            {
+                // While typing, the end of the text stays in view.
+                string shown = e.Text;
+                if (e.AllSelected && shown.Length > 0)
+                {
+                    // Selected text sits on a shaded band, as a text box shows a selection.
+                    shown = FitText(shown, width, e.Size);
+                    mesh.Rect(new SheetRect(r.X + pad - 3, r.CenterY - e.Size * 0.6f, TextWidth(shown, e.Size) + 6, e.Size * 1.2f), Color(Ink.Shade));
+                    Text(shown, r.X + pad, r.CenterY, e.Size, e.Ink, TextAnchor.MiddleLeft, overlay);
+                    return;
+                }
+                if (e.On)
+                {
+                    shown += "|";
+                    while (shown.Length > 1 && TextWidth(shown, e.Size) > width) shown = shown.Substring(1);
+                }
+                else shown = FitText(shown, width, e.Size);
+                Text(shown, r.X + pad, r.CenterY, e.Size, e.Ink, TextAnchor.MiddleLeft, overlay);
+                return;
+            }
+            var lines = SheetLayout.Wrap(e.Text + (e.On ? "|" : ""), width, e.Size);
+            float lineHeight = e.Size * 1.25f;
+            int fit = Mathf.Max(1, (int)((r.H - pad) / lineHeight));
+            int first = e.On ? Mathf.Max(0, lines.Count - fit) : 0; // typing keeps the last lines in view
+            for (int i = 0; i < fit && first + i < lines.Count; i++)
+                Text(lines[first + i], r.X + pad, r.Top - pad / 2 - i * lineHeight, e.Size, e.Ink, TextAnchor.UpperLeft, overlay);
+        }
+
+        // --- Map
+
+        private static void DrawGrid(MeshBuilder fills, ChartData chart, SheetRect map)
+        {
+            double step = SheetLayout.GridStep(chart.Zoom);
+            double fine = step / 4;
+            bool showFine = fine * chart.Zoom >= 40;
+            chart.ToWorld(map, map.X, map.Y, out double west, out double south);
+            chart.ToWorld(map, map.Right, map.Top, out double east, out double north);
+            // Lines get fainter, never fewer, as they crowd together.
+            float crowd = Mathf.Clamp01((float)(step * chart.Zoom) / 40f);
+            var major = Color(Ink.Grid);
+            major.a *= Mathf.Lerp(0.35f, 1f, crowd);
+            var minor = Color(Ink.GridFine);
+            int labelEvery = Mathf.Max(1, Mathf.CeilToInt(110f / (float)(step * chart.Zoom)));
+            double unit = showFine ? fine : step;
+            for (double lon = System.Math.Ceiling(west / unit) * unit; lon <= east; lon += unit)
+            {
+                bool isMajor = NearlyMultiple(lon, step);
+                chart.ToSheet(map, lon, 0, out double x, out _);
+                fills.Rect(new SheetRect((float)x - (isMajor ? 1.2f : 0.6f), map.Y, isMajor ? 2.4f : 1.2f, map.H), isMajor ? major : minor);
+                if (isMajor && chart.Layer("labels") && NearlyMultiple(lon, step * labelEvery))
+                    MapLabel(SheetLayout.FormatGridLabel(lon, false, step), (float)x + 8, map.Top - 6, SheetLayout.GridLabel, Ink.Muted, TextAnchor.UpperLeft);
+            }
+            for (double lat = System.Math.Ceiling(south / unit) * unit; lat <= north; lat += unit)
+            {
+                bool isMajor = NearlyMultiple(lat, step);
+                chart.ToSheet(map, 0, lat, out _, out double y);
+                fills.Rect(new SheetRect(map.X, (float)y - (isMajor ? 1.2f : 0.6f), map.W, isMajor ? 2.4f : 1.2f), isMajor ? major : minor);
+                if (isMajor && chart.Layer("labels") && NearlyMultiple(lat, step * labelEvery))
+                    MapLabel(SheetLayout.FormatGridLabel(lat, true, step), map.X + 10, (float)y - 4, SheetLayout.GridLabel, Ink.Muted, TextAnchor.UpperLeft);
+            }
+        }
+
+        /// <summary>
+        /// Desktop's measure line: dashed, with a ring at each end and the distance, bearing and passage time beside
+        /// its middle. A new measurement hides the kept line while it is drawn.
+        /// </summary>
+        private static void DrawMeasure(MeshBuilder fills, ChartData chart, SheetRect map, double lon, double lat, double endLon, double endLat, bool selected)
+        {
+            chart.ToSheet(map, lon, lat, out double ax, out double ay);
+            chart.ToSheet(map, endLon, endLat, out double bx, out double by);
+            Vector2 a = new Vector2((float)ax, (float)ay), b = new Vector2((float)bx, (float)by);
+            var ink = Color(selected ? Ink.Accent : Ink.Text);
+            float length = (b - a).magnitude;
+            var along = length > 0 ? (b - a) / length : Vector2.zero;
+            // Only the part over the map is dashed, so a long line zoomed far in stays a small mesh.
+            var view = new SheetRect(map.X - 40, map.Y - 40, map.W + 80, map.H + 80);
+            if (ClipToRect(a, b, view, out float from, out float to))
+            {
+                fills.Line(a + along * (from * length), a + along * (to * length), selected ? 9 : 7, Color(Ink.LabelHalo));
+                float first = Mathf.Floor(from * length / 22) * 22;
+                for (float d = first; d < to * length; d += 22)
+                    fills.Line(a + along * d, a + along * Mathf.Min(length, d + 13), selected ? 4 : 3, ink);
+            }
+            foreach (var end in new[] { a, b })
+            {
+                fills.Circle(end, selected ? 10 : 8, ink);
+                fills.Circle(end, selected ? 6 : 5, Color(Ink.Paper));
+            }
+            if (length < 1) return;
+            // Distance and bearing beside the line; the passage time is in the inspector, keeping the chart clear.
+            var line = new ChartMeasure { Lon = lon, Lat = lat, EndLon = endLon, EndLat = endLat };
+            string text = SheetLayout.FormatNm(SheetLayout.MeasureNm(line)) + " nm\n" + SheetLayout.FormatBearing(SheetLayout.MeasureBearing(line));
+            // Beside the middle of the line on its upper side, pushed out by the label's own half-width as the line
+            // steepens (desktop places it so), so the line never runs through it.
+            string[] rows = text.Split('\n');
+            float halfWidth = Mathf.Max(TextWidth(rows[0], SheetLayout.MapLabel), TextWidth(rows[1], SheetLayout.MapLabel)) / 2 + 6, halfHeight = SheetLayout.MapLabel * 1.2f;
+            var normal = new Vector2(-along.y, along.x);
+            if (normal.y < 0) normal = -normal;
+            float offset = Mathf.Abs(normal.x) * halfWidth + Mathf.Abs(normal.y) * halfHeight + 8;
+            var centre = (a + b) / 2 + normal * offset;
+            LabelWithHalo(text, centre.x, centre.y, selected ? Ink.Accent : Ink.Text, TextAnchor.MiddleCenter, selected);
+        }
+
+        /// <summary>The Map menu's islands under everything charted, their names giving way to every other label.</summary>
+        private static void DrawMapIslands(MeshBuilder fills, ChartData chart, SheetRect map)
+        {
+            foreach (var placed in ChartMap.Islands(chart))
+            {
+                chart.ToSheet(map, placed.Lon, placed.Lat, out double x, out double y);
+                float reach = IslandCatalog.Size(placed.Island) * (float)chart.Zoom;
+                if (x + reach < map.X || x - reach > map.Right || y + reach < map.Y || y - reach > map.Top) continue;
+                DrawIsland(fills, chart, map, placed.Island, placed.Lon, placed.Lat);
+                // Zoomed far out an island is a speck, so it gets a dot to find it by, and its name at every zoom.
+                if (reach < 5 * S) fills.Circle(new Vector2((float)x, (float)y), 2.2f * S, Color(Ink.LandEdge));
+                if (chart.Layer("labels") && placed.Name != null)
+                    LabelWithHalo(placed.Name, (float)x, (float)y - Mathf.Max(reach / 2, 3 * S) - 3 * S, Ink.Text, TextAnchor.UpperCenter, faint: true, rank: ChartMap.NameRank(placed.Island));
+            }
+        }
+
+        /// <summary>Desktop's kept line colours on parchment.</summary>
+        public static Color LineColor(string color)
+        {
+            switch (color)
+            {
+                case "blue": return new Color32(0x2F, 0x4F, 0x8F, 0xFF);
+                case "green": return new Color32(0x3F, 0x73, 0x30, 0xFF);
+                case "red": return new Color32(0xA3, 0x2B, 0x20, 0xFF);
+                default: return Color(Ink.Text);
+            }
+        }
+
+        /// <summary>
+        /// A kept line as desktop draws it: red solid, blue dashed, green dash-dot, with its ends and measurement
+        /// shown while it is selected.
+        /// </summary>
+        private static void DrawKeptLine(MeshBuilder fills, ChartData chart, SheetRect map, ChartLine line, bool selected)
+        {
+            chart.ToSheet(map, line.Lon, line.Lat, out double ax, out double ay);
+            chart.ToSheet(map, line.EndLon, line.EndLat, out double bx, out double by);
+            Vector2 a = new Vector2((float)ax, (float)ay), b = new Vector2((float)bx, (float)by);
+            var ink = LineColor(line.Color);
+            float length = (b - a).magnitude, width = (selected ? 3 : 2) * S;
+            var along = length > 0 ? (b - a) / length : Vector2.zero;
+            var view = new SheetRect(map.X - 40, map.Y - 40, map.W + 80, map.H + 80);
+            if (ClipToRect(a, b, view, out float from, out float to))
+            {
+                if (selected) fills.Line(a + along * (from * length), a + along * (to * length), width + 3 * S, Color(Ink.Accent));
+                float[] dashes = line.Color == "blue" ? new[] { 12f, 6f } : line.Color == "green" ? new[] { 12f, 5f, 1f, 5f } : null;
+                if (dashes == null) fills.Line(a + along * (from * length), a + along * (to * length), width, ink);
+                else
+                {
+                    float period = 0;
+                    foreach (float dash in dashes) period += dash * S;
+                    float d = Mathf.Floor(from * length / period) * period;
+                    for (int i = 0; d < to * length; i = (i + 1) % dashes.Length)
+                    {
+                        float step = dashes[i] * S;
+                        if (i % 2 == 0) fills.Line(a + along * Mathf.Max(0, d), a + along * Mathf.Min(length, d + step), width, ink);
+                        d += step;
+                    }
+                }
+            }
+            if (!selected || length < 1) return;
+            foreach (var end in new[] { a, b }) { fills.Circle(end, 6.5f * S, Color(Ink.Halo)); fills.Circle(end, 4.5f * S, ink); }
+            string text = SheetLayout.FormatNm(SheetLayout.MeasureNm(line)) + " nm\n" + SheetLayout.FormatBearing(SheetLayout.MeasureBearing(line));
+            var normal = new Vector2(-along.y, along.x);
+            if (normal.y < 0) normal = -normal;
+            float halfWidth = Mathf.Max(TextWidth(text.Split('\n')[0], SheetLayout.MapLabel), TextWidth(text.Split('\n')[1], SheetLayout.MapLabel)) / 2 + 6, halfHeight = SheetLayout.MapLabel * 1.2f;
+            var centre = (a + b) / 2 + normal * (Mathf.Abs(normal.x) * halfWidth + Mathf.Abs(normal.y) * halfHeight + 8);
+            LabelWithHalo(text, centre.x, centre.y, Ink.Accent, TextAnchor.MiddleCenter, true);
+        }
+
+        /// <summary>The share of a segment, from and to between 0 and 1, that lies inside a rectangle.</summary>
+        private static bool ClipToRect(Vector2 a, Vector2 b, SheetRect r, out float from, out float to)
+        {
+            from = 0; to = 1;
+            var d = b - a;
+            float[] p = { -d.x, d.x, -d.y, d.y };
+            float[] q = { a.x - r.X, r.Right - a.x, a.y - r.Y, r.Top - a.y };
+            for (int i = 0; i < 4; i++)
+            {
+                if (Mathf.Approximately(p[i], 0)) { if (q[i] < 0) return false; continue; }
+                float t = q[i] / p[i];
+                if (p[i] < 0) from = Mathf.Max(from, t); else to = Mathf.Min(to, t);
+            }
+            return from <= to;
+        }
+
+        /// <summary>A boat symbol filling a rectangle in sheet pixels: sails, hull and deck, outlined in ink.</summary>
+        private static void DrawBoat(MeshBuilder fills, BoatCatalog.Boat boat, SheetRect r, bool selected, float lineWidth, bool full)
+        {
+            if (boat == null) return;
+            BoatCatalog.Shapes(boat, full, out var sails, out var hull, out var lines, out var ports);
+            var stroke = Color(selected ? Ink.Accent : Ink.Text);
+            float[] Place(float[] points)
+            {
+                var placed = new float[points.Length];
+                for (int i = 0; i + 1 < points.Length; i += 2)
+                {
+                    placed[i] = r.X + points[i] / 100f * r.W;
+                    placed[i + 1] = r.Top - points[i + 1] / 48f * r.H; // desktop's shapes run downwards
+                }
+                return placed;
+            }
+            void Shape(float[] points, Color fill)
+            {
+                var placed = Place(points);
+                fills.Flat(placed, Triangulator.Triangulate(placed), fill);
+                fills.Stroke(placed, true, lineWidth, stroke);
+            }
+            foreach (var sail in sails) Shape(sail, Color(Ink.Halo));
+            Shape(hull, Color(selected ? Ink.Accent : Ink.Shade));
+            foreach (var structure in boat.Structures) Shape(structure, Color(Ink.Shade));
+            foreach (var line in lines) fills.Stroke(Place(line), false, lineWidth, stroke);
+            foreach (var port in ports)
+            {
+                var at = Place(port);
+                fills.Circle(new Vector2(at[0], at[1]), Mathf.Max(1, r.W / 105), stroke);
+            }
+        }
+
+        private static bool NearlyMultiple(double value, double step)
+        {
+            double r = System.Math.Abs(value / step - System.Math.Round(value / step));
+            return r < 1e-6;
+        }
+
+        private static void DrawLocations(MeshBuilder fills, ChartData chart, SheetRect map)
+        {
+            foreach (var feature in chart.Features)
+            {
+                var island = chart.Shown(feature) ? chart.OutlineOf(feature) : null;
+                if (island != null) DrawIsland(fills, chart, map, island, feature.Lon, feature.Lat);
+            }
+            foreach (var feature in chart.Features)
+            {
+                if (!chart.Shown(feature)) continue;
+                chart.ToSheet(map, feature.Lon, feature.Lat, out double x, out double y);
+                bool selected = chart.IsSelected(feature.Id);
+                var island = chart.OutlineOf(feature);
+                float scale = (float)ChartData.IconScale(feature.Size);
+                bool icon = feature.IsEncounter && island == null;
+                // Once the island itself is big enough to see, it marks the place and the dot steps aside.
+                bool islandShows = island != null && IslandCatalog.Size(island) * chart.Zoom >= 40;
+                if (icon) DrawIcon(fills, feature.Icon, (float)x, (float)y, (float)chart.IconRadius * scale, selected);
+                else if (!islandShows || selected)
+                {
+                    float size = (selected ? 14 : 11) * (feature.IsArea ? 0.8f : scale);
+                    fills.Diamond((float)x, (float)y, size + 4, Color(selected ? Ink.Halo : Ink.LabelHalo));
+                    fills.Diamond((float)x, (float)y, size, Color(selected ? Ink.Accent : Ink.Text));
+                }
+                // Boats sit in a row to the right of the mark or island, as on desktop, in plain ink even when the
+                // place is selected (the user found the highlighted boats too loud).
+                if (chart.Layer("boats"))
+                    foreach (var boat in BoatCatalog.Row(feature.BoatIds, x, y, chart.IslandHalfWidth(island), chart.Zoom))
+                    {
+                        BoatCatalog.MarkerSize(boat.Key, out float markerWidth, out _);
+                        DrawBoat(fills, boat.Key, boat.Value, false, 2.1f * Mathf.Clamp(boat.Value.W / (markerWidth * BoatCatalog.SheetPerScreen), 1, 3), false);
+                    }
+                // The name sits centred just under the place, as desktop prints it.
+                if (feature.ShowName && chart.Layer("labels") && !string.IsNullOrEmpty(feature.Name))
+                {
+                    float top = (float)y - (icon ? (float)chart.IconRadius * scale * 1.6f + 4 * S : 20);
+                    LabelWithHalo(feature.Name, (float)x, top, selected ? Ink.Accent : Ink.Text, TextAnchor.UpperCenter, selected, true);
+                }
+            }
+        }
+
+        // --- Chart items, ported from desktop's render.mjs in parchment ink. Desktop sizes are screen pixels, so
+        // each is scaled by S to sheet pixels.
+
+        private static float S => (float)ChartData.SheetPerScreen;
+
+        private static Vector2 At(ChartData chart, SheetRect map, double lon, double lat)
+        {
+            chart.ToSheet(map, lon, lat, out double x, out double y);
+            return new Vector2((float)x, (float)y);
+        }
+
+        private static SheetRect View(SheetRect map) => new SheetRect(map.X - 40, map.Y - 40, map.W + 80, map.H + 80);
+
+        private static Color Fade(Color color, float alpha)
+        {
+            color.a *= alpha;
+            return color;
+        }
+
+        /// <summary>Desktop's selectionHalo: a dotted ring around a selected point.</summary>
+        private static void Halo(MeshBuilder fills, SheetRect map, Vector2 at) =>
+            fills.Dashed(MeshBuilder.CirclePoints(at, 12 * S), true, 2 * S, 3 * S, 2 * S, Color(Ink.Accent), View(map));
+
+        /// <summary>An arrowhead: its tip, the back of its barbs and the notch between them, along a direction.</summary>
+        private static void Head(MeshBuilder fills, Vector2 at, Vector2 direction, float scale, float tip, float back, float notch, float half, Color color)
+        {
+            var side = new Vector2(-direction.y, direction.x);
+            Vector2 P(float u, float v) => at + direction * (u * scale) + side * (v * scale);
+            fills.Tri(P(tip, 0), P(back, -half), P(notch, 0), color);
+            fills.Tri(P(tip, 0), P(notch, 0), P(back, half), color);
+        }
+
+        /// <summary>A rough area: a washed circle with a dashed edge, its radius in nautical miles.</summary>
+        private static void DrawArea(MeshBuilder fills, ChartData chart, SheetRect map, ChartFeature area, bool selected)
+        {
+            var centre = At(chart, map, area.Lon, area.Lat);
+            float radius = (float)(area.RangeNm / ChartData.MilesPerDegree * chart.Zoom);
+            fills.Disc(centre, radius, Color(Ink.Wash));
+            fills.Dashed(MeshBuilder.CirclePoints(centre, radius), true, 6 * S, 4 * S, (selected ? 2f : 1.4f) * S, Color(selected ? Ink.Accent : Ink.Muted), View(map));
+        }
+
+        /// <summary>
+        /// Desktop's drawSearchWedge: the wedge where the place may be, the dashed line from where it was given, and
+        /// the island and boats looked for at its centre, with its label above them.
+        /// </summary>
+        private static void DrawSearch(MeshBuilder fills, ChartData chart, SheetRect map, ChartSearch search, bool selected)
+        {
+            ChartGeometry.SearchExtent(search, out _, out double far, out var centre, out _);
+            var outline = new List<Vector2>();
+            foreach (var point in ChartGeometry.SearchOutline(search))
+            {
+                var at = At(chart, map, point.Lon, point.Lat);
+                // A search with no distance margin closes on its origin; one corner there, not many.
+                if (outline.Count == 0 || (at - outline[outline.Count - 1]).sqrMagnitude > 0.01f) outline.Add(at);
+            }
+            if (outline.Count > 2 && (outline[0] - outline[outline.Count - 1]).sqrMagnitude <= 0.01f) outline.RemoveAt(outline.Count - 1);
+            if (outline.Count >= 3)
+            {
+                var flat = new float[outline.Count * 2];
+                for (int i = 0; i < outline.Count; i++) { flat[2 * i] = outline[i].x; flat[2 * i + 1] = outline[i].y; }
+                fills.Flat(flat, Triangulator.Triangulate(flat), Color(Ink.Wash));
+                fills.Round(outline, true, (selected ? 2f : 1.4f) * S, Color(selected ? Ink.Accent : Ink.Muted));
+            }
+            var origin = At(chart, map, search.Lon, search.Lat);
+            if (chart.Layer("searchLines"))
+            {
+                var end = ChartGeometry.Destination(search.At, search.Bearing, far);
+                fills.Dashed(new[] { origin, At(chart, map, end.Lon, end.Lat) }, false, 4 * S, 6 * S, 1 * S, Color(Ink.Muted), View(map));
+                fills.Circle(origin, (float)chart.DotRadius, Color(Ink.Text));
+                if (selected) Halo(fills, map, origin);
+            }
+            var middle = At(chart, map, centre.Lon, centre.Lat);
+            var island = chart.SearchIsland(search, out double scale, out double half);
+            float islandHalf = (float)half;
+            if (island != null) DrawIsland(fills, chart, map, island, centre.Lon, centre.Lat, (float)scale, 0.62f);
+            float labelOffset = Mathf.Max(14 * S, islandHalf + 11 * S);
+            if (chart.Layer("boats"))
+                foreach (var boat in BoatCatalog.Row(search.BoatIds, middle.x, middle.y, islandHalf, chart.Zoom))
+                {
+                    BoatCatalog.MarkerSize(boat.Key, out float markerWidth, out _);
+                    DrawBoat(fills, boat.Key, boat.Value, false, 2.1f * Mathf.Clamp(boat.Value.W / (markerWidth * BoatCatalog.SheetPerScreen), 1, 3), false);
+                    labelOffset = Mathf.Max(labelOffset, boat.Value.Top - middle.y + 8 * S);
+                }
+            if (chart.Layer("labels"))
+            {
+                string label = search.Label.Length > 0 ? search.Label
+                    : ChartGeometry.FormatDirection(search.Bearing) + " · " + SheetLayout.FormatNm(search.DistanceNm) + " nm";
+                LabelWithHalo(label, middle.x, middle.y + labelOffset, selected ? Ink.Accent : Ink.Text, TextAnchor.LowerCenter, selected);
+            }
+        }
+
+        /// <summary>Desktop's drawWindIndicator: an arrow centred on its place, pointing where the wind blows.</summary>
+        private static void DrawWind(MeshBuilder fills, ChartData chart, SheetRect map, ChartWind wind, bool selected)
+        {
+            chart.WindEnds(map, wind, out double ax, out double ay, out double bx, out double by);
+            Vector2 a = new Vector2((float)ax, (float)ay), b = new Vector2((float)bx, (float)by);
+            float size = (float)chart.WindLength / (34 * S);
+            var ink = Color(selected ? Ink.Accent : Ink.Text);
+            var direction = (b - a).normalized;
+            fills.Line(a, b - direction * (4 * S * Mathf.Max(size, 0.5f)), (selected ? 2.5f : 2f) * Mathf.Max(size, 0.6f) * S, ink);
+            Head(fills, b, direction, Mathf.Max(size, 0.5f) * S, 0, -9, -6, 5, ink);
+            var centre = At(chart, map, wind.Lon, wind.Lat);
+            if (selected) Halo(fills, map, centre);
+            if (chart.Layer("labels") && wind.Label.Length > 0)
+                LabelWithHalo(wind.Label, centre.x, centre.y - 12 * S, selected ? Ink.Accent : Ink.Text, TextAnchor.UpperCenter, selected);
+        }
+
+        /// <summary>A route's line with an arrow along each long enough leg and, if shown, each leg's distance.</summary>
+        private static void DrawLegs(MeshBuilder fills, ChartData chart, SheetRect map, List<ChartRoutePoint> points, float width, Color ink, bool arrows)
+        {
+            var legs = ChartGeometry.Legs(points.ConvertAll(p => p.At));
+            var line = points.ConvertAll(p => At(chart, map, p.Lon, p.Lat));
+            if (line.Count > 1) fills.Round(line, false, width, ink);
+            foreach (var leg in legs)
+            {
+                Vector2 a = line[leg.Index - 1], b = line[leg.Index];
+                if (arrows && (b - a).magnitude >= 42 * S) Head(fills, (a + b) / 2, (b - a).normalized, S, 7, -4, -2, 4, ink);
+                if (arrows && chart.Layer("routeDistances") && chart.Layer("labels"))
+                {
+                    var mid = (a + b) / 2;
+                    // The distance with the heading under it, centred on the leg.
+                    LabelWithHalo(SheetLayout.FormatNm(leg.Nm) + " nm\n" + System.Math.Round(leg.Bearing).ToString(System.Globalization.CultureInfo.InvariantCulture) + "°",
+                        mid.x, mid.y, Ink.Text, TextAnchor.MiddleCenter);
+                }
+            }
+        }
+
+        /// <summary>Saved routes sit back, fainter, until the route or one of its waypoints is selected.</summary>
+        private static void DrawSavedRoutes(MeshBuilder fills, ChartData chart, SheetRect map)
+        {
+            foreach (var route in chart.SavedRoutes)
+            {
+                if (!chart.Shown(route)) continue;
+                bool routeSelected = chart.IsSelected(route.Id);
+                bool active = routeSelected || route.Points.Exists(p => chart.IsSelected(p.Id));
+                float alpha = active ? 0.95f : 0.55f;
+                DrawLegs(fills, chart, map, route.Points, (routeSelected ? 2.5f : 2f) * S, Fade(Color(routeSelected ? Ink.Accent : Ink.Text), alpha), active);
+                foreach (var point in route.Points)
+                {
+                    var at = At(chart, map, point.Lon, point.Lat);
+                    if (chart.IsSelected(point.Id)) Halo(fills, map, at);
+                    fills.Circle(at, (float)chart.DotRadius, Fade(Color(Ink.Text), alpha));
+                    if (point.Name.Length > 0 && chart.Layer("labels")) LabelWithHalo(point.Name, at.x, at.y - 10 * S, Ink.Text, TextAnchor.UpperCenter, chart.IsSelected(point.Id), true);
+                }
+            }
+        }
+
+        /// <summary>The route being plotted: numbered waypoints joined by legs.</summary>
+        private static void DrawRoute(MeshBuilder fills, ChartData chart, SheetRect map)
+        {
+            if (chart.Route.Count == 0 || !chart.Layer("routes")) return;
+            var ink = Color(Ink.Text);
+            DrawLegs(fills, chart, map, chart.Route, 2.5f * S, ink, true);
+            float radius = (float)chart.WaypointRadius;
+            for (int i = 0; i < chart.Route.Count; i++)
+            {
+                var point = chart.Route[i];
+                var at = At(chart, map, point.Lon, point.Lat);
+                bool selected = chart.IsSelected(point.Id);
+                if (selected) Halo(fills, map, at);
+                fills.Disc(at, radius, Color(Ink.Paper));
+                fills.Ring(at, radius, 2 * S, Color(selected ? Ink.Accent : Ink.Text));
+                // The waypoint number only fits once the waypoint is near full size.
+                if (radius >= 4.5f * S) MapLabel((i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), at.x, at.y, 8 * S, Ink.Text, TextAnchor.MiddleCenter);
+                if (point.Name.Length > 0 && chart.Layer("labels")) LabelWithHalo(point.Name, at.x, at.y - 12 * S, selected ? Ink.Accent : Ink.Text, TextAnchor.UpperCenter, selected, true);
+            }
+        }
+
+        /// <summary>
+        /// Desktop's DR position: a dashed run from where it was reckoned from, a washed circle as wide as it may be
+        /// off, and a half-ring mark with a dot.
+        /// </summary>
+        private static void DrawDr(MeshBuilder fills, ChartData chart, SheetRect map, ChartDr position, bool selected)
+        {
+            var at = At(chart, map, position.Lon, position.Lat);
+            var ink = Color(selected ? Ink.Accent : Ink.Text);
+            fills.Dashed(new[] { At(chart, map, position.FromLon, position.FromLat), at }, false, 6 * S, 4 * S, 1.5f * S, ink, View(map));
+            float radius = (float)(position.SigmaNm / ChartData.MilesPerDegree * chart.Zoom);
+            if (radius >= 3 * S)
+            {
+                fills.Disc(at, radius, Color(Ink.Wash));
+                fills.Dashed(MeshBuilder.CirclePoints(at, radius), true, 3 * S, 4 * S, 1 * S, Color(Ink.Muted), View(map));
+            }
+            var arc = new List<Vector2>();
+            for (int i = 0; i <= 12; i++) arc.Add(at + new Vector2(Mathf.Cos(i * Mathf.PI / 12), Mathf.Sin(i * Mathf.PI / 12)) * (6 * S));
+            fills.Round(arc, false, (selected ? 2.4f : 1.8f) * S, ink);
+            fills.Circle(at, 1.8f * S, ink);
+            if (selected) Halo(fills, map, at);
+            if (chart.Layer("labels") && (selected || position.Label.Length > 0))
+            {
+                string when = ChartGeometry.FormatGameTime(position.T);
+                LabelWithHalo(position.Label.Length > 0 ? position.Label : when.Length > 0 ? "DR · " + when : "DR", at.x, at.y - 10 * S, selected ? Ink.Accent : Ink.Text, TextAnchor.UpperCenter, selected);
+            }
+        }
+
+        /// <summary>Desktop's note: a sheet of paper with a turned corner and three lines of writing.</summary>
+        private static void DrawNote(MeshBuilder fills, ChartData chart, SheetRect map, ChartNote note, bool selected)
+        {
+            var at = At(chart, map, note.Lon, note.Lat);
+            float half = Mathf.Clamp((float)chart.MarkRadius / S * 1.8f, 9, 14) * S * (float)ChartData.IconScale(note.Size);
+            Vector2 P(float u, float v) => at + new Vector2(u * half, -v * half); // desktop's y runs down
+            var sheet = new List<Vector2> { P(-0.75f, -1), P(0.4f, -1), P(0.75f, -0.65f), P(0.75f, 1), P(-0.75f, 1) };
+            var flat = new float[sheet.Count * 2];
+            for (int i = 0; i < sheet.Count; i++) { flat[2 * i] = sheet[i].x; flat[2 * i + 1] = sheet[i].y; }
+            // A coloured note is a sheet of that colour, which stays when it is selected.
+            fills.Flat(flat, Triangulator.Triangulate(flat), Color(SheetLayout.NoteInk(note.Color)));
+            fills.Round(sheet, true, (selected ? 2.2f : 1.4f) * S, Color(selected ? Ink.Accent : Ink.Text));
+            foreach (float row in new[] { -0.35f, 0.05f, 0.45f })
+                fills.Line(P(-0.45f, row), P(0.45f, row), 1 * S, Color(Ink.Text));
+        }
+
+        /// <summary>
+        /// Desktop's encounter icon: each glyph stroked broad in paper (the highlight when selected), then in ink;
+        /// a combined encounter shows its two glyphs offset diagonally.
+        /// </summary>
+        private static void DrawIcon(MeshBuilder fills, string id, float x, float y, float radius, bool selected)
+        {
+            var parts = ChartIcons.Parts(id);
+            float offset = parts.Length > 1 ? radius * 0.55f : 0, scale = radius / 10;
+            for (int index = 0; index < parts.Length; index++)
+            {
+                float cx = x + (index > 0 ? offset : -offset), cy = y - (index > 0 ? offset : -offset);
+                var glyph = ChartIcons.Glyph(parts[index]);
+                // Only a selected icon gets a backing; unselected ones are plain ink, as nothing should look picked out.
+                foreach (bool halo in selected ? new[] { true, false } : new[] { false })
+                {
+                    var colour = halo ? Color(Ink.Accent) : Color(Ink.Text);
+                    float width = (halo ? (selected ? 5 : 4) : 1.5f) * scale;
+                    foreach (var piece in glyph)
+                    {
+                        var points = new List<Vector2>(piece.Points.Length / 2);
+                        var flat = new float[piece.Points.Length];
+                        for (int i = 0; i + 1 < piece.Points.Length; i += 2)
+                        {
+                            flat[i] = cx + piece.Points[i] * scale;
+                            flat[i + 1] = cy - piece.Points[i + 1] * scale;
+                            points.Add(new Vector2(flat[i], flat[i + 1]));
+                        }
+                        if (piece.Fill && points.Count >= 3) fills.Flat(flat, Triangulator.Triangulate(flat), !halo && piece.Paper ? Color(Ink.Paper) : colour);
+                        if (piece.Stroke) fills.Round(points, piece.Closed, width, colour);
+                    }
+                }
+            }
+        }
+
+        /// <summary>An island's outline placed at a point; a search's island is drawn larger and fainter, as desktop's preview.</summary>
+        private static void DrawIsland(MeshBuilder fills, ChartData chart, SheetRect map, IslandCatalog.Island island, double lon, double lat, float scale = 1, float alpha = 1)
+        {
+            foreach (var shape in island.Shapes)
+            {
+                var ink = Fade(Color(shape.Kind == 1 ? Ink.Town : shape.Kind == 2 ? Ink.Rock : Ink.Land), alpha);
+                for (int r = 0; r < shape.Rings.Length; r++)
+                {
+                    var ring = shape.Rings[r];
+                    // Chartroom fills even-odd: a ring inside another of the same shape is a hole. Ink cannot erase, so
+                    // a hole is painted paper-coloured over the land around it.
+                    bool hole = false;
+                    for (int o = 0; o < shape.Rings.Length && !hole; o++)
+                        if (o != r && ring.Length >= 2 && Triangulator.Contains(shape.Rings[o], ring[0], ring[1])) hole = true;
+                    fills.Polygon(ring, IslandTriangles(ring), chart, map, lon, lat, hole ? Fade(Color(Ink.Halo), alpha) : ink, scale);
+                    fills.Outline(ring, chart, map, lon, lat, 2.2f, Fade(Color(Ink.LandEdge), alpha), scale);
+                }
+            }
+        }
+
+        private static readonly Dictionary<float[], int[]> triangles = new Dictionary<float[], int[]>();
+
+        private static int[] IslandTriangles(float[] ring)
+        {
+            if (!triangles.TryGetValue(ring, out var result)) triangles[ring] = result = Triangulator.Triangulate(ring);
+            return result;
+        }
+
+        private sealed class PendingLabel
+        {
+            public string Text;
+            public float X, Y;
+            public Ink Ink;
+            public TextAnchor Anchor;
+        }
+
+        private static readonly List<PendingLabel> pendingLabels = new List<PendingLabel>();
+        private static readonly List<SheetLayout.Label> labelBoxes = new List<SheetLayout.Label>();
+
+        /// <summary>
+        /// Queues a map label. Every label on the chart gives way to the others by one rule (desktop's, for place
+        /// names): selected labels first, then names, then the rest in drawing order, each drawn only if it does not
+        /// cover one already kept. So zooming out thins the text instead of piling it up.
+        /// </summary>
+        private static void LabelWithHalo(string text, float x, float y, Ink ink, TextAnchor anchor, bool selected = false, bool name = false, bool faint = false, int rank = 2)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            string[] lines = text.Split('\n');
+            float width = 0;
+            foreach (string line in lines) width = Mathf.Max(width, TextWidth(line, SheetLayout.MapLabel));
+            float height = SheetLayout.MapLabel * 1.2f * lines.Length;
+            float left = anchor == TextAnchor.UpperLeft || anchor == TextAnchor.MiddleLeft || anchor == TextAnchor.LowerLeft ? x : x - width / 2;
+            float bottom = anchor == TextAnchor.LowerCenter || anchor == TextAnchor.LowerLeft ? y
+                : anchor == TextAnchor.MiddleCenter || anchor == TextAnchor.MiddleLeft ? y - height / 2 : y - height;
+            labelBoxes.Add(new SheetLayout.Label
+            {
+                Id = pendingLabels.Count.ToString(System.Globalization.CultureInfo.InvariantCulture), Text = text,
+                Selected = selected, Name = name, Faint = faint, Rank = rank, Box = new SheetRect(left, bottom, width, height)
+            });
+            pendingLabels.Add(new PendingLabel { Text = text, X = x, Y = y, Ink = ink, Anchor = anchor });
+        }
+
+        /// <summary>Draws the queued labels that are not covered by more important ones.</summary>
+        private static void PlaceLabels()
+        {
+            var shown = SheetLayout.VisibleLabels(labelBoxes);
+            for (int i = 0; i < pendingLabels.Count; i++)
+                if (shown.Contains(labelBoxes[i].Id)) DrawLabel(pendingLabels[i]);
+            pendingLabels.Clear();
+            labelBoxes.Clear();
+        }
+
+        // Paper-coloured ink behind a label keeps it readable where it crosses an island or a grid line.
+        private static void DrawLabel(PendingLabel label)
+        {
+            string text = label.Text;
+            float x = label.X, y = label.Y;
+            var ink = label.Ink;
+            var anchor = label.Anchor;
+            const float o = 2f;
+            foreach (var d in new[] { new Vector2(-o, -o), new Vector2(o, -o), new Vector2(-o, o), new Vector2(o, o), new Vector2(0, o), new Vector2(0, -o), new Vector2(o, 0), new Vector2(-o, 0) })
+                Place(mapTexts, ref mapTextsUsed, HaloDepth, MapLayer, text, x + d.x, y + d.y, SheetLayout.MapLabel, Ink.LabelHalo, anchor);
+            MapLabel(text, x, y, SheetLayout.MapLabel, ink, anchor);
+        }
+
+        private static void MapLabel(string text, float x, float y, float size, Ink ink, TextAnchor anchor) =>
+            Place(mapTexts, ref mapTextsUsed, LabelDepth, MapLayer, text, x, y, size, ink, anchor);
+
+        private static void Text(string text, float x, float y, float size, Ink ink, TextAnchor anchor, bool overlay) =>
+            Place(uiTexts, ref uiTextsUsed, overlay ? OverlayTextDepth : UiTextDepth, UiLayer, text, x, y, size, ink, anchor);
+
+        private static void Place(List<TextMesh> pool, ref int used, float z, int layer, string text, float x, float y, float size, Ink ink, TextAnchor anchor)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            if (used == pool.Count) pool.Add(NewText(layer));
+            var mesh = pool[used++];
+            mesh.gameObject.SetActive(true);
+            mesh.transform.localPosition = new Vector3(x, y, z);
+            mesh.text = text;
+            mesh.anchor = anchor;
+            // fontSize 64 rasterises cleanly; characterSize scales a line to about 'size' sheet pixels.
+            mesh.characterSize = size / 6.4f;
+            mesh.color = Color(ink);
+            bool dark = ink == Ink.Text || ink == Ink.Muted || ink == Ink.Line || ink == Ink.LandEdge || ink == Ink.Disabled;
+            var renderer = mesh.GetComponent<MeshRenderer>();
+            var material = dark ? inkTextMaterial : font.material;
+            if (renderer.sharedMaterial != material) renderer.sharedMaterial = material;
+        }
+
+        /// <summary>How wide text is drawn at a size, in sheet pixels, measured from the font itself.</summary>
+        public static float TextWidth(string text, float size)
+        {
+            EnsureStage();
+            font.RequestCharactersInTexture(text, 64);
+            float advance = 0;
+            foreach (char c in text)
+                if (font.GetCharacterInfo(c, out CharacterInfo info, 64)) advance += info.advance;
+            return advance * size / 64f; // a TextMesh draws a font pixel at characterSize / 10, see Place
+        }
+
+        /// <summary>The size text is set at to fit a width: its own size, or down to three quarters of it.</summary>
+        private static float FitSize(string text, float width, float size)
+        {
+            if (string.IsNullOrEmpty(text)) return size;
+            float widest = 0;
+            foreach (string line in text.Split('\n')) widest = Mathf.Max(widest, TextWidth(line, size));
+            return widest <= width ? size : Mathf.Max(size * 0.75f, size * width / widest);
+        }
+
+        private static string FitLines(string text, float width, float size)
+        {
+            if (string.IsNullOrEmpty(text) || text.IndexOf('\n') < 0) return FitText(text, width, size);
+            var lines = text.Split('\n');
+            for (int i = 0; i < lines.Length; i++) lines[i] = FitText(lines[i], width, size);
+            return string.Join("\n", lines);
+        }
+
+        /// <summary>Shortens text with an ellipsis until it fits a width.</summary>
+        private static string FitText(string text, float width, float size)
+        {
+            if (string.IsNullOrEmpty(text) || TextWidth(text, size) <= width) return text;
+            for (int n = text.Length - 1; n > 0; n--)
+            {
+                string cut = text.Substring(0, n).TrimEnd() + "…";
+                if (TextWidth(cut, size) <= width) return cut;
+            }
+            return "…";
+        }
+
+        private static TextMesh NewText(int layer)
+        {
+            var go = new GameObject("text") { layer = layer };
+            go.transform.SetParent(stage.transform, false);
+            var text = go.AddComponent<TextMesh>();
+            text.font = font;
+            text.fontSize = 64;
+            text.richText = false;
+            go.GetComponent<MeshRenderer>().sharedMaterial = font.material;
+            return text;
+        }
+
+        private static void HideUnused()
+        {
+            for (int i = mapTextsUsed; i < mapTexts.Count; i++) mapTexts[i].gameObject.SetActive(false);
+            for (int i = uiTextsUsed; i < uiTexts.Count; i++) uiTexts[i].gameObject.SetActive(false);
+        }
+
+        private static void EnsureStage()
+        {
+            if (stage) return;
+            stage = new GameObject("Chartroom at Sea stage") { layer = MapLayer };
+            Object.DontDestroyOnLoad(stage);
+            stage.transform.position = StageOrigin;
+
+            font = GameFont();
+            SheetLayout.MeasureText = TextWidth; // panels wrap by the font they are drawn in
+            fillMaterial = new Material(Shader.Find("Sprites/Default"));
+            inkTextMaterial = new Material(fillMaterial) { mainTexture = font.material.mainTexture };
+            mapMesh = NewMesh("map", MapDepth, MapLayer);
+            uiMesh = NewMesh("interface", UiDepth, UiLayer);
+            overlayMesh = NewMesh("menus", OverlayDepth, UiLayer);
+
+            var cameraObject = new GameObject("camera") { layer = MapLayer };
+            cameraObject.transform.SetParent(stage.transform, false);
+            camera = cameraObject.AddComponent<Camera>();
+            camera.enabled = false;
+            camera.orthographic = true;
+            camera.nearClipPlane = 0.1f;
+            camera.farClipPlane = 50f;
+            camera.backgroundColor = Clear;
+            camera.allowHDR = false;
+            camera.allowMSAA = false;
+        }
+
+        private static Mesh NewMesh(string name, float z, int layer)
+        {
+            var go = new GameObject(name) { layer = layer };
+            go.transform.SetParent(stage.transform, false);
+            go.transform.localPosition = new Vector3(0, 0, z);
+            var mesh = new Mesh { name = name };
+            mesh.MarkDynamic();
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterial = fillMaterial;
+            return mesh;
+        }
+
+        /// <summary>
+        /// The serif Sailwind prints its charts' and most of its labels in (IMMORTAL), so the chart reads as part of
+        /// the game. Arial only if the game no longer has it.
+        /// </summary>
+        private static Font GameFont()
+        {
+            foreach (var candidate in Resources.FindObjectsOfTypeAll<Font>())
+                if (candidate.name == "IMMORTAL") return candidate;
+            Plugin.Log.LogWarning("Sailwind's IMMORTAL font was not found, so the chart uses Arial.");
+            return Resources.GetBuiltinResource<Font>("Arial.ttf");
+        }
+
+        // The sheet starts empty. Ink is stored premultiplied by its alpha (Sprites/Default writes it that way), and
+        // the parchment's material blends it as such, so translucent ink keeps the strength set below.
+        private static readonly Color Clear = new Color(0f, 0f, 0f, 0f);
+
+        public static readonly Color DefaultHighlight = new Color32(0x80, 0x1A, 0x0E, 0xFF);
+
+        /// <summary>The selection and highlight ink, from the Highlight color setting.</summary>
+        public static Color Highlight = DefaultHighlight;
+
+        // Dark ink, as on Sailwind's printed charts; washes are translucent so the paper's grain stays visible.
+        public static Color Color(Ink ink)
+        {
+            switch (ink)
+            {
+                case Ink.Wash: return new Color32(90, 66, 38, 34);
+                case Ink.Shade: return new Color32(90, 66, 38, 80);
+                case Ink.Line: return new Color32(30, 24, 18, 235);
+                case Ink.Grid: return new Color32(26, 32, 44, 215);
+                case Ink.GridFine: return new Color32(26, 32, 44, 110);
+                case Ink.Text: return new Color32(12, 8, 4, 255);
+                // Secondary writing is a dark brown, close to the main ink, so it never fades into the parchment.
+                case Ink.Muted: return new Color32(34, 25, 15, 255);
+                case Ink.Accent: return Highlight;
+                case Ink.Land: return new Color32(118, 98, 66, 165);
+                case Ink.LandEdge: return new Color32(40, 30, 18, 240);
+                case Ink.Town: return new Color32(92, 66, 38, 200);
+                case Ink.Rock: return new Color32(70, 64, 56, 190);
+                case Ink.Halo: return new Color32(222, 204, 166, 225);
+                case Ink.Paper: return new Color32(226, 210, 172, 250);
+                // Behind map labels: a thin, half-clear wash of parchment, enough to lift a label off a line without
+                // drawing a pale outline around it.
+                // Unavailable choices: the dark ink, mostly clear, so they read as greyed out.
+                case Ink.Disabled: return new Color32(34, 25, 15, 150);
+                // Popouts, menus and the libraries over the chart: opaque, so the chart under them is hidden, in the
+                // parchment's own colour (its paint texture under the sheet, tinted as Sailwind's material tints it).
+                case Ink.Sheet: return new Color32(172, 140, 124, 252);
+                case Ink.LabelHalo: return new Color32(214, 196, 158, 120);
+                case Ink.NoteRed: return new Color32(214, 104, 84, 252);
+                case Ink.NoteBlue: return new Color32(104, 140, 214, 252);
+                case Ink.NoteGreen: return new Color32(116, 178, 92, 252);
+                default: return UnityEngine.Color.magenta;
+            }
+        }
+
+        /// <summary>Collects coloured triangles in draw order; later triangles paint over earlier ones.</summary>
+        private sealed class MeshBuilder
+        {
+            private readonly List<Vector3> vertices = new List<Vector3>();
+            private readonly List<Color32> colors = new List<Color32>();
+            private readonly List<int> indices = new List<int>();
+
+            public void Rect(SheetRect r, Color color) =>
+                Quad(new Vector2(r.X, r.Y), new Vector2(r.X, r.Top), new Vector2(r.Right, r.Top), new Vector2(r.Right, r.Y), color);
+
+            private void Quad(Vector2 a, Vector2 b, Vector2 c, Vector2 d, Color color)
+            {
+                int i = vertices.Count;
+                vertices.Add(a); vertices.Add(b); vertices.Add(c); vertices.Add(d);
+                for (int k = 0; k < 4; k++) colors.Add(color);
+                indices.Add(i); indices.Add(i + 1); indices.Add(i + 2);
+                indices.Add(i); indices.Add(i + 2); indices.Add(i + 3);
+            }
+
+            /// <summary>A band of the given width just outside the rectangle.</summary>
+            public void Frame(SheetRect r, float width, Color color)
+            {
+                Rect(new SheetRect(r.X - width, r.Y - width, r.W + 2 * width, width), color);
+                Rect(new SheetRect(r.X - width, r.Top, r.W + 2 * width, width), color);
+                Rect(new SheetRect(r.X - width, r.Y, width, r.H), color);
+                Rect(new SheetRect(r.Right, r.Y, width, r.H), color);
+            }
+
+            public void Line(Vector2 from, Vector2 to, float width, Color color)
+            {
+                var along = to - from;
+                if (along.sqrMagnitude < 1e-6f) return;
+                var side = new Vector2(-along.y, along.x).normalized * (width / 2);
+                Quad(from - side, from + side, to + side, to - side, color);
+            }
+
+            public void Circle(Vector2 centre, float radius, Color color)
+            {
+                const int sides = 20;
+                int c = vertices.Count;
+                vertices.Add(centre);
+                colors.Add(color);
+                for (int i = 0; i < sides; i++)
+                {
+                    float angle = i * Mathf.PI * 2 / sides;
+                    vertices.Add(centre + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * radius);
+                    colors.Add(color);
+                }
+                for (int i = 0; i < sides; i++) { indices.Add(c); indices.Add(c + 1 + (i + 1) % sides); indices.Add(c + 1 + i); }
+            }
+
+            public void Diamond(float x, float y, float size, Color color) =>
+                Quad(new Vector2(x, y - size), new Vector2(x - size, y), new Vector2(x, y + size), new Vector2(x + size, y), color);
+
+            public void Tri(Vector2 a, Vector2 b, Vector2 c, Color color)
+            {
+                int i = vertices.Count;
+                vertices.Add(a); vertices.Add(b); vertices.Add(c);
+                colors.Add(color); colors.Add(color); colors.Add(color);
+                indices.Add(i); indices.Add(i + 1); indices.Add(i + 2);
+            }
+
+            /// <summary>Points around a circle, closer together the bigger it is.</summary>
+            public static List<Vector2> CirclePoints(Vector2 centre, float radius)
+            {
+                int sides = Mathf.Clamp(Mathf.CeilToInt(2 * Mathf.PI * radius / 6f), 24, 2048);
+                var points = new List<Vector2>(sides);
+                for (int i = 0; i < sides; i++)
+                {
+                    float angle = i * Mathf.PI * 2 / sides;
+                    points.Add(centre + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * radius);
+                }
+                return points;
+            }
+
+            public void Disc(Vector2 centre, float radius, Color color)
+            {
+                var points = CirclePoints(centre, radius);
+                int c = vertices.Count;
+                vertices.Add(centre);
+                colors.Add(color);
+                foreach (var point in points) { vertices.Add(point); colors.Add(color); }
+                for (int i = 0; i < points.Count; i++) { indices.Add(c); indices.Add(c + 1 + (i + 1) % points.Count); indices.Add(c + 1 + i); }
+            }
+
+            /// <summary>A solid circle's edge, as a paper-filled waypoint or a magnet ring.</summary>
+            public void Ring(Vector2 centre, float radius, float width, Color color) =>
+                Round(CirclePoints(centre, radius), true, width, color);
+
+            /// <summary>Lines through points with rounded joins, so thick strokes have no notches at their corners.</summary>
+            public void Round(IList<Vector2> points, bool closed, float width, Color color)
+            {
+                int n = points.Count, segments = closed && n > 2 ? n : n - 1;
+                for (int i = 0; i < segments; i++) Line(points[i], points[(i + 1) % n], width, color);
+                if (width > 2.5f) foreach (var point in points) Circle(point, width / 2, color);
+            }
+
+            /// <summary>
+            /// A dashed line through points. Only dashes inside the view are made, so a line running far off the map
+            /// stays small; the pattern is measured from the line's start, so it holds still as the chart pans.
+            /// </summary>
+            public void Dashed(IList<Vector2> points, bool closed, float dash, float gap, float width, Color color, SheetRect view)
+            {
+                float period = dash + gap, along = 0;
+                int n = points.Count, segments = closed && n > 2 ? n : n - 1;
+                for (int i = 0; i < segments; i++)
+                {
+                    Vector2 a = points[i], b = points[(i + 1) % n];
+                    float length = (b - a).magnitude;
+                    if (length < 1e-4f) continue;
+                    var direction = (b - a) / length;
+                    if (ClipToRect(a, b, view, out float from, out float to))
+                    {
+                        float start = along + from * length, end = along + to * length;
+                        for (float d = Mathf.Floor(start / period) * period; d < end; d += period)
+                        {
+                            float s0 = Mathf.Max(d, start), s1 = Mathf.Min(d + dash, end);
+                            if (s1 > s0) Line(a + direction * (s0 - along), a + direction * (s1 - along), width, color);
+                        }
+                    }
+                    along += length;
+                }
+            }
+
+            public void Polygon(float[] ring, int[] triangles, ChartData chart, SheetRect map, double lon, double lat, Color color, float scale = 1)
+            {
+                int b = vertices.Count;
+                for (int i = 0; i + 1 < ring.Length; i += 2)
+                {
+                    chart.ToSheet(map, lon + ring[i] * scale, lat + ring[i + 1] * scale, out double x, out double y);
+                    vertices.Add(new Vector3((float)x, (float)y));
+                    colors.Add(color);
+                }
+                foreach (int index in triangles) indices.Add(b + index);
+            }
+
+            /// <summary>A filled polygon already in sheet pixels.</summary>
+            public void Flat(float[] points, int[] triangles, Color color)
+            {
+                int b = vertices.Count;
+                for (int i = 0; i + 1 < points.Length; i += 2) { vertices.Add(new Vector3(points[i], points[i + 1])); colors.Add(color); }
+                foreach (int index in triangles) indices.Add(b + index);
+            }
+
+            /// <summary>Lines through points already in sheet pixels, closed back to the first if asked.</summary>
+            public void Stroke(float[] points, bool closed, float width, Color color)
+            {
+                int n = points.Length / 2, segments = closed && n > 2 ? n : n - 1;
+                for (int i = 0; i < segments; i++)
+                {
+                    int j = (i + 1) % n;
+                    Line(new Vector2(points[2 * i], points[2 * i + 1]), new Vector2(points[2 * j], points[2 * j + 1]), width, color);
+                }
+            }
+
+            public void Outline(float[] ring, ChartData chart, SheetRect map, double lon, double lat, float width, Color color, float scale = 1)
+            {
+                int n = ring.Length / 2;
+                if (n < 2) return;
+                for (int i = 0; i < n; i++)
+                {
+                    int j = (i + 1) % n;
+                    chart.ToSheet(map, lon + ring[2 * i] * scale, lat + ring[2 * i + 1] * scale, out double x1, out double y1);
+                    chart.ToSheet(map, lon + ring[2 * j] * scale, lat + ring[2 * j + 1] * scale, out double x2, out double y2);
+                    Line(new Vector2((float)x1, (float)y1), new Vector2((float)x2, (float)y2), width, color);
+                }
+            }
+
+            public void Apply(Mesh mesh)
+            {
+                mesh.Clear();
+                mesh.indexFormat = vertices.Count > 65000 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16;
+                mesh.SetVertices(vertices);
+                mesh.SetColors(colors);
+                mesh.SetTriangles(indices, 0);
+                mesh.bounds = new Bounds(new Vector3(SheetLayout.Width / 2f, SheetLayout.Height / 2f), new Vector3(SheetLayout.Width * 4, SheetLayout.Height * 4, 10));
+            }
+        }
+    }
+}
