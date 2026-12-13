@@ -15,6 +15,8 @@ namespace ChartroomAtSea
         public static ChartParchment Current { get; private set; }
         /// <summary>The open chart's menus, tool, text boxes and island library.</summary>
         public static ChartUiState Ui { get; private set; }
+        /// <summary>True while the player is actively dragging a freehand stroke on the parchment.</summary>
+        public static bool IsDrawingStroke => Current != null && Ui != null && Ui.Draft != null;
 
         private const float FieldOfView = 40f;
         private const float DragThreshold = 6f; // sheet pixels before a press becomes a drag
@@ -39,7 +41,7 @@ namespace ChartroomAtSea
         private float openedAt;
         private static int closedFrame = -1;
 
-        private enum Drag { None, Pan, Move, Marquee, Measure, Area, Search, Wind, Resize, Draw, ArtSize, ArtRotate, Opacity }
+        private enum Drag { None, Pan, Move, Marquee, Measure, Area, Search, Wind, Resize, Draw, ArtSize, ArtRotate, Opacity, Thickness }
         private SheetRect opacityTrack;
         private Drag drag;
         /// <summary>Where a press landed after snapping, and the mark or waypoint it snapped to.</summary>
@@ -99,6 +101,7 @@ namespace ChartroomAtSea
             else if (Ui.LibraryOpen) Ui.LibraryOpen = false;
             else if (Ui.BoatsOpen) Ui.BoatsOpen = false;
             else if (Ui.CompareOpen) Ui.CompareOpen = false;
+            else if (Ui.FollowConfirmOpen) Ui.FollowConfirmOpen = false;
             else if (Ui.MarkingTrack) Ui.MarkingTrack = false;
             else if (Ui.OpenNote != null) Ui.OpenNote = null;
             else if (Ui.Tool != "select") instance.SetTool("select");
@@ -110,6 +113,7 @@ namespace ChartroomAtSea
         private void Begin(ChartParchment parchment, Camera nativeCam)
         {
             Current = parchment;
+            DesktopSync.NotifyActiveParchment(parchment.ItemId);
             Ui = new ChartUiState();
             foreach (string id in Plugin.FavouriteBrushes.Value.Split(','))
                 if (Brush.Find(id) != null && !Ui.Favourites.Contains(id)) Ui.Favourites.Add(id);
@@ -249,6 +253,8 @@ namespace ChartroomAtSea
             var chart = Current.Chart;
             if (chart == null) { End(); return; }
             Ui.MapMenu = Plugin.MapMenu.Value;
+            Ui.DesktopSynced = Plugin.Store.IsSynced(Current.ItemId);
+            Ui.DesktopSyncStatus = DesktopSync.StatusText(Current.ItemId);
             bool justOpened = Time.unscaledTime - openedAt < 0.25f;
             if (Ui.FocusedField != null) Type(chart);
             else
@@ -469,6 +475,7 @@ namespace ChartroomAtSea
             Ui.FocusedField = null;
             Ui.FieldAllSelected = false;
             var chart = Current ? Current.Chart : null;
+            if (chart != null) chart.MarkSyncedDirty();
             if (chart == null) return;
             string trimmed = text.Trim();
             if (field.StartsWith("art-"))
@@ -578,7 +585,7 @@ namespace ChartroomAtSea
             dirty = true;
             var hit = SheetLayout.Hit(elements, at.x, at.y);
             if (Ui.FocusedField != null && (button != 0 || hit == null || hit.Action != "field:" + Ui.FocusedField)) CommitField();
-            if (Ui.OpenMenu != null && (button != 0 || hit == null || (!hit.Overlay && hit.Action != "menu:" + Ui.OpenMenu)))
+            if (Ui.OpenMenu != null && (button != 0 || hit == null || (!hit.Overlay && !(hit.Action ?? "").StartsWith("menu:"))))
             {
                 Ui.OpenMenu = null; // a click outside an open menu only closes it
                 return;
@@ -588,10 +595,10 @@ namespace ChartroomAtSea
                 Ui.OpenDropdown = null; // as with menus, a click outside a drop-down only closes it
                 return;
             }
-            if (button == 0 && hit?.Action == "opacity")
+            if (button == 0 && (hit?.Action == "opacity" || hit?.Action == "thickness"))
             {
                 opacityTrack = hit.Rect;
-                drag = Drag.Opacity;
+                drag = hit.Action == "thickness" ? Drag.Thickness : Drag.Opacity;
                 pressButton = button;
                 dragging = false;
                 pressOpens = null;
@@ -862,15 +869,29 @@ namespace ChartroomAtSea
 
         private void DragTo(ChartData chart, SheetRect map, Vector2 at)
         {
-            if (drag == Drag.Opacity)
+            if (drag == Drag.Opacity || drag == Drag.Thickness)
             {
                 var art = Ui.Tool == "draw" ? Ui.Pen : chart.PrimaryItem as ChartArt;
                 if (art == null || art.Locked) return;
-                double value = Mathf.Round(100 * Mathf.Clamp01((at.x - opacityTrack.X - 8) / (opacityTrack.W - 16)));
-                if (value == art.Opacity) return;
-                if (!dragging && art != Ui.Pen) chart.Record();
-                dragging = true;
-                art.Opacity = value;
+                float frac = Mathf.Clamp01((at.x - opacityTrack.X - 8) / (opacityTrack.W - 16));
+                if (drag == Drag.Opacity)
+                {
+                    double value = Mathf.Round(100 * frac);
+                    if (value == art.Opacity) return;
+                    if (!dragging && art != Ui.Pen) chart.Record();
+                    dragging = true;
+                    art.Opacity = value;
+                    if (art != Ui.Pen) chart.MarkSyncedDirty();
+                }
+                else
+                {
+                    double value = Mathf.Round(1 + 39 * frac);
+                    if (value == art.Width) return;
+                    if (!dragging && art != Ui.Pen) chart.Record();
+                    dragging = true;
+                    art.Width = value;
+                    if (art != Ui.Pen) chart.MarkSyncedDirty();
+                }
                 dirty = true;
                 return;
             }
@@ -976,6 +997,7 @@ namespace ChartroomAtSea
     
         private void Act(ChartData chart, SheetRect map, string action)
         {
+            if (chart != null) chart.MarkSyncedDirty();
             int colon = action.IndexOf(':');
             string verb = colon < 0 ? action : action.Substring(0, colon), arg = colon < 0 ? null : action.Substring(colon + 1);
             var item = chart.PrimaryItem;
@@ -985,7 +1007,7 @@ namespace ChartroomAtSea
             {
                 case "menu":
                     Ui.OpenMenu = Ui.OpenMenu == arg ? null : arg;
-                    if (Ui.OpenMenu != null) Ui.LibraryOpen = Ui.BoatsOpen = Ui.CompareOpen = false; // a library would show through the menu
+                    if (Ui.OpenMenu != null) Ui.LibraryOpen = Ui.BoatsOpen = Ui.CompareOpen = Ui.FollowConfirmOpen = false; // a library would show through the menu
                     return;
                 case "items-filter": Ui.ItemsFilter = arg; Ui.ItemsScroll = 0; return;
                 case "brush-group": Ui.BrushGroup = arg; return;
@@ -1103,9 +1125,30 @@ namespace ChartroomAtSea
                 case "library": Ui.LibraryOpen = true; Ui.BoatsOpen = Ui.CompareOpen = false; Ui.LibraryScroll = 0; break;
                 case "boats": Ui.BoatsOpen = true; Ui.LibraryOpen = Ui.CompareOpen = false; Ui.BoatScroll = 0; break;
                 case "voyage-follow":
-                    chart.FollowLive = !chart.FollowLive;
-                    if (chart.FollowLive) VoyageFollower.PollNow(chart, out _);
-                    else VoyageFollower.ResetChart(chart);
+                    if (chart.FollowLive)
+                    {
+                        chart.FollowLive = false;
+                        VoyageFollower.ResetChart(chart);
+                    }
+                    else
+                    {
+                        Ui.OpenMenu = null;
+                        Ui.LibraryOpen = Ui.BoatsOpen = Ui.CompareOpen = false;
+                        Ui.FollowConfirmOpen = true;
+                    }
+                    return;
+                case "voyage-follow-import":
+                    Ui.FollowConfirmOpen = false;
+                    chart.FollowLive = true;
+                    VoyageFollower.PollNow(chart, out _, importPrevious: true);
+                    return;
+                case "voyage-follow-live-only":
+                    Ui.FollowConfirmOpen = false;
+                    chart.FollowLive = true;
+                    VoyageFollower.PollNow(chart, out _, importPrevious: false);
+                    return;
+                case "voyage-follow-cancel":
+                    Ui.FollowConfirmOpen = false;
                     return;
                 case "voyage-mark":
                     Ui.MarkingTrack = !Ui.MarkingTrack;
@@ -1115,6 +1158,16 @@ namespace ChartroomAtSea
                     chart.ClearTrack();
                     Ui.OpenMenu = null;
                     break;
+                case "sync-toggle":
+                {
+                    int itemId = Current.ItemId;
+                    bool next = !Plugin.Store.IsSynced(itemId);
+                    Plugin.Store.SetSynced(itemId, next);
+                    DesktopSync.OnParchmentSyncChanged(itemId, next);
+                    Ui.DesktopSynced = next;
+                    Ui.DesktopSyncStatus = DesktopSync.StatusText(itemId);
+                    return;
+                }
                 case "voyage-compare":
                     Ui.CompareOpen = true;
                     Ui.LibraryOpen = Ui.BoatsOpen = false;

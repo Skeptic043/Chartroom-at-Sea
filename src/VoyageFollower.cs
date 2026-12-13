@@ -78,11 +78,13 @@ namespace ChartroomAtSea
 
         public static void ResetChart(ChartData chart)
         {
-            if (chart != null) States.Remove(chart);
+            if (chart == null) return;
+            chart.FollowStartOffset = 0;
+            States.Remove(chart);
         }
 
         /// <summary>Polls a single chart immediately, e.g. right after Follow live is switched on.</summary>
-        public static bool PollNow(ChartData chart, out string status)
+        public static bool PollNow(ChartData chart, out string status, bool importPrevious = true)
         {
             status = null;
             if (chart == null || !chart.FollowLive) return false;
@@ -92,7 +94,36 @@ namespace ChartroomAtSea
                 status = "No Voyage Recorder log found for this save slot yet.";
                 return false;
             }
+            if (!importPrevious)
+            {
+                SkipExisting(chart, path);
+                return false;
+            }
+            chart.FollowStartOffset = 0;
             return PollChart(chart, path, out status);
+        }
+
+        private static void SkipExisting(ChartData chart, string path)
+        {
+            var state = States.GetOrCreateValue(chart);
+            state.Path = path;
+            state.Offset = 0;
+            state.Carry = new VoyageCarry();
+            state.Initialized = true;
+            if (chart.Recording != null)
+            {
+                string g = chart.Recording.Str("game");
+                if (!string.IsNullOrEmpty(g)) state.Carry.Game = g;
+                state.Carry.Vanilla = chart.Recording.Obj("world")?.Str("kind") == "vanilla";
+            }
+            // Drain the entire log even when larger than the 16 MiB per-read chunk limit.
+            while (true)
+            {
+                string chunk = ReadCompleteLines(path, ref state.Offset);
+                if (string.IsNullOrEmpty(chunk)) break;
+                ChartVoyage.ReadVoyageRecorder(chunk, state.Carry, latestGame: true, stopAtNewGame: false);
+            }
+            chart.FollowStartOffset = state.Offset;
         }
 
         private void Update()
@@ -124,9 +155,9 @@ namespace ChartroomAtSea
             if (!string.Equals(state.Path, path, StringComparison.OrdinalIgnoreCase))
             {
                 state.Path = path;
-                state.Offset = 0;
+                state.Offset = chart.FollowStartOffset > 0 ? chart.FollowStartOffset : 0;
                 state.Carry = new VoyageCarry();
-                state.Initialized = false;
+                state.Initialized = chart.FollowStartOffset > 0;
                 if (chart.Recording != null)
                 {
                     string g = chart.Recording.Str("game");
@@ -137,6 +168,7 @@ namespace ChartroomAtSea
 
             string chunk = ReadCompleteLines(path, ref state.Offset);
             if (string.IsNullOrEmpty(chunk)) return false;
+            if (chart.FollowStartOffset > 0) chart.FollowStartOffset = state.Offset;
 
             bool firstRun = !state.Initialized;
             state.Initialized = true;

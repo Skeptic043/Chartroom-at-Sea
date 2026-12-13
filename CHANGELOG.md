@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.6
+
+### New
+- Live sync with desktop [Sailwind Chartroom](https://github.com/Skeptic043/sailwind-chartroom) via the `Sync` menu on each chart
+- `Sync with desktop Chartroom` and `Desktop Chartroom port` settings under `Sync` in the config
+- `Hide coordinates`, `Hide time readouts`, and `Hide distances` settings under `Chart` in the config (thanks Vivi001 on Discord for the suggestion)
+- Confirmation prompt (`Import previous`, `Start from now`, or `Cancel`) when turning on `Follow live (Voyage Recorder)`
+- Added a drag slider for `Thickness` in `Draw` and stylus pressure rendering for strokes synced from [Sailwind Chartroom](https://github.com/Skeptic043/sailwind-chartroom)
+
+### Changed
+- Clicking another top-bar menu while a menu is open now switches menus in one click instead of requiring a second click
+- `Draw` brush thickness now always matches the current zoom level
+- Renamed `Coordinate grid` in `View` to `Grid lines`
+
 ## 0.3.6
 
 ### New

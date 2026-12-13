@@ -28,11 +28,11 @@ The charts are sold at the navigation vendors in the 3 capital cities.
 
 ![A sea chart for sale at the Dragon Cliffs navigation vendor](https://raw.githubusercontent.com/Skeptic043/Chartroom-at-Sea/main/assets/shop-dragon-cliffs.jpg)
 
-The chart is laid out with chart tools and the selected item's details on the left, chart items on the right, and other menus along the top. Double-click can be used to add a location, and various tools can be rebound to RMB in the config. Holding `Shift` and dragging allows you to select several items at once. Multiple items stacked on top of each other can be selected by clicking the same spot to cycle through them. Each chart saves independently, allowing multiple charts to be kept. 
+The chart is laid out with chart tools and the selected item's details on the left, chart items on the right, and other menus along the top. Double-click can be used to add a location, and various tools can be rebound to RMB in the config. Holding `Shift` and dragging allows you to select several items at once. Multiple items stacked on top of each other can be selected by clicking the same spot to cycle through them. Each chart saves independently, allowing multiple charts to be kept per save. 
 
-## Voyage Recorder
+To connect with [Voyage Recorder](https://github.com/Skeptic043/sailwind-voyage-recorder), open the `Voyage` menu and turn on `Follow live (Voyage Recorder)`. 
 
-Open the `Voyage` menu and turn on `Follow live (Voyage Recorder)` to chart live positions from [Voyage Recorder](https://github.com/Skeptic043/sailwind-voyage-recorder). `.voyage.json` files can be dropped into `BepInEx/config/ChartroomAtSea/Voyages` to compare past voyages. 
+[Desktop Chartroom](https://github.com/Skeptic043/sailwind-chartroom) can be synced with in order to edit your charts from the Chartroom desktop app or from paired devices. In game, open the chart's `Sync` menu and turn on `Sync with desktop app`, then connect to the chart in desktop Chartroom through its `Game Link` menu. 
 
 ## Configuration
 
@@ -51,6 +51,11 @@ Settings are in `BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg` afte
 | `Track night color` | Slate blue | The colour of Voyage Recorder night position rings |
 | `Track wind color` | Forest green | The colour of Voyage Recorder wind arrows |
 | `Navigator fix color` | Purple | The colour of Voyage Recorder navigator fixes |
+| `Hide coordinates` | Off | Hides latitude and longitude coordinates on the grid and in inspectors |
+| `Hide time readouts` | Off | Hides estimated passage time readouts on measure lines, kept lines, and routes |
+| `Hide distances` | Off | Hides distance readouts (`nm`) on measure lines, kept lines, and routes while leaving bearings visible |
+| `Sync with desktop Chartroom` | On | Under `Sync`, allows opted-in charts to connect live to desktop Sailwind Chartroom on `127.0.0.1` |
+| `Desktop Chartroom port` | `47821` | Under `Sync`, local port used to connect to desktop Sailwind Chartroom |
 
 ## Compatibility
 

@@ -22,6 +22,7 @@ namespace ChartroomAtSea
         private RenderTexture texture;
         private Material material;
         private cakeslice.Outline outlineComponent;
+        private bool wasHeld;
         public Transform Surface { get; private set; }
 
         public int ItemId => saveable ? saveable.instanceId : 0;
@@ -83,6 +84,8 @@ namespace ChartroomAtSea
         public override void ExtraLateUpdate()
         {
             base.ExtraLateUpdate();
+            if (sold && held && !wasHeld && ItemId > 0) DesktopSync.NotifyActiveParchment(ItemId);
+            wasHeld = held;
             if (ChartMode.Current == this)
             {
                 // Sitting at the chart: no highlight around it.

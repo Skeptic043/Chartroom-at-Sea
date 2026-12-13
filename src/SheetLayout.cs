@@ -93,12 +93,16 @@ namespace ChartroomAtSea
         public DrStart DrPicked;
         // Voyage Recorder and comparison overlays.
         public bool CompareOpen;
+        public bool FollowConfirmOpen;
         public string[] VoyageFiles = Array.Empty<string>();
         public int CompareScroll;
         public string CompareMessage = "";
         public bool CompareAlign;
         public double CompareElapsed;
         public bool MarkingTrack;
+        // Desktop Chartroom live sync state for this parchment.
+        public bool DesktopSynced;
+        public string DesktopSyncStatus = "Not connected";
     }
 
     internal sealed class DrStart
@@ -115,6 +119,10 @@ namespace ChartroomAtSea
     /// </summary>
     internal static class SheetLayout
     {
+        public static bool HideCoordinates;
+        public static bool HideTimeReadouts;
+        public static bool HideDistances;
+
         public const int Width = 1536, Height = 1326;
         public const float Margin = 44, BarHeight = 58, Gap = 16, LeftWidth = 420, RightWidth = 300;
         public const float TitleText = 40, TextSize = 34, SmallText = 30, MapLabel = 34, GridLabel = 28, HintText = 27, ToolText = 27;
@@ -190,6 +198,7 @@ namespace ChartroomAtSea
             if (ui.LibraryOpen) IslandLibrary(list, chart, ui);
             if (ui.BoatsOpen) BoatLibrary(list, chart, ui);
             if (ui.CompareOpen) CompareOverlay(list, chart, ui);
+            if (ui.FollowConfirmOpen) FollowConfirmOverlay(list, chart);
             if (ui.OpenMenu != null) MenuPopout(list, chart, ui);
             if (ui.OpenDropdown != null) DropdownPopout(list, chart, ui);
             return list;
@@ -197,7 +206,7 @@ namespace ChartroomAtSea
 
         // --- Menu bar: buttons that open small menus, as desktop's menu bar does, plus the two panel switches.
 
-        private static readonly string[] Menus = { "Edit", "View", "Voyage", "Map" };
+        private static readonly string[] Menus = { "Edit", "View", "Voyage", "Sync", "Map" };
 
         private static SheetRect MenuButton(int slot) => new SheetRect(Bar.X + slot * 124, Bar.Y, 116, BarHeight);
 
@@ -268,7 +277,7 @@ namespace ChartroomAtSea
                     Layer("Notes", "notes");
                     Layer("Artwork", "artwork");
                     Layer("Drawings", "drawings");
-                    Layer("Coordinate grid", "grid");
+                    Layer("Grid lines", "grid");
                     Layer("Chart labels", "labels");
                     Layer("Boat markers", "boats");
                     Layer("Island outlines", "islands");
@@ -288,6 +297,10 @@ namespace ChartroomAtSea
                     entries.Add(Entry(ui.MarkingTrack ? "Cancel mark position" : "Mark position on track", "voyage-mark"));
                     entries.Add(Entry("Clear track", chart.Track.Count > 0 || chart.NavigatorFixes.Count > 0 ? "voyage-clear" : null));
                     entries.Add(Entry(chart.Comparisons.Count > 0 ? "Compare a voyage (" + chart.Comparisons.Count + ")" : "Compare a voyage", "voyage-compare"));
+                    break;
+                case "Sync":
+                    entries.Add(Check("Sync with desktop app", "sync-toggle", ui.DesktopSynced));
+                    entries.Add(Entry(ui.DesktopSyncStatus ?? "Not connected", null));
                     break;
                 case "Map":
                     // Desktop's Map menu, islands only: the game's map where this game has it (Scrambled Seas
@@ -539,7 +552,7 @@ namespace ChartroomAtSea
             top = LabelledField(list, ui, x, top, w, "Name", "name", feature.Name);
             list.Add(Check("Show name on chart", "show-name", feature.ShowName, new SheetRect(x, top - Row, w, Row)));
             top -= Row + 8;
-            top = Pair(list, ui, x, top, w, "Latitude", "lat", FormatDegrees(feature.Lat), "Longitude", "lon", FormatDegrees(feature.Lon));
+            if (!HideCoordinates) top = Pair(list, ui, x, top, w, "Latitude", "lat", FormatDegrees(feature.Lat), "Longitude", "lon", FormatDegrees(feature.Lon));
             top = Pair(list, ui, x, top, w, "Day", "day", feature.Day, "Time", "time", feature.Time);
             top = IslandAndBoats(list, chart, feature, IslandCatalog.Find(feature.IslandId) ?? IslandCatalog.ByName(feature.Name), feature.BoatIds, feature.ShowIsland, x, top, w);
             list.Add(Text(x, top, w, "Notes", SmallText, Ink.Muted));
@@ -581,16 +594,23 @@ namespace ChartroomAtSea
             var kept = line as ChartLine;
             top = InspectorHeading(list, chart, x, top, w, kept != null ? "Kept line" : "Measure line", kept != null ? ColorLabel(kept.Color) + " line" : "Measured distance", line.Locked);
             double nm = MeasureNm(line);
-            top = Lines(list, x, top, w, new[]
-            {
-                "Distance  " + FormatNm(nm) + " nm",
-                "Bearing  " + FormatBearing(MeasureBearing(line)),
-                "Time  " + FormatDuration(nm / chart.MeasureSpeedKn) + " at " + chart.MeasureSpeedKn.ToString("0.#", CultureInfo.InvariantCulture) + " kn"
-            }, TextSize * 0.9f);
+            var stats = new List<string>();
+            if (!HideDistances) stats.Add("Distance  " + FormatNm(nm) + " nm");
+            stats.Add("Bearing  " + FormatBearing(MeasureBearing(line)));
+            if (!HideTimeReadouts)
+                stats.Add("Time  " + FormatDuration(nm / chart.MeasureSpeedKn) + " at " + chart.MeasureSpeedKn.ToString("0.#", CultureInfo.InvariantCulture) + " kn");
+            if (stats.Count > 0) top = Lines(list, x, top, w, stats, TextSize * 0.9f);
             float half = (w - 14) / 2;
             // A kept line has its colour; the measure line can be kept as one, as on desktop.
-            if (kept != null) Choice(list, ui, x + half + 14, top, half, "Colour", ColorLabel(kept.Color), "line-color");
-            top = LabelledField(list, ui, x, top, half, "Speed (kn)", "speed", chart.MeasureSpeedKn.ToString("0.#", CultureInfo.InvariantCulture));
+            if (!HideTimeReadouts)
+            {
+                if (kept != null) Choice(list, ui, x + half + 14, top, half, "Colour", ColorLabel(kept.Color), "line-color");
+                top = LabelledField(list, ui, x, top, half, "Speed (kn)", "speed", chart.MeasureSpeedKn.ToString("0.#", CultureInfo.InvariantCulture));
+            }
+            else if (kept != null)
+            {
+                top = Choice(list, ui, x, top, w, "Colour", ColorLabel(kept.Color), "line-color");
+            }
             if (kept == null)
             {
                 list.Add(Button(new SheetRect(x, top - ButtonHeight, w, ButtonHeight), "Keep as a chart line", "keep-measure"));
@@ -605,7 +625,7 @@ namespace ChartroomAtSea
             var points = saved != null ? saved.Points : chart.Route;
             top = InspectorHeading(list, chart, x, top, w, saved != null ? "Saved route waypoint" : "Selected waypoint", "Edit route point", point.Locked);
             top = LabelledField(list, ui, x, top, w, "Label", "name", point.Name, "Optional");
-            top = Pair(list, ui, x, top, w, "Latitude", "lat", FormatDegrees(point.Lat), "Longitude", "lon", FormatDegrees(point.Lon));
+            if (!HideCoordinates) top = Pair(list, ui, x, top, w, "Latitude", "lat", FormatDegrees(point.Lat), "Longitude", "lon", FormatDegrees(point.Lon));
             top = Pair(list, ui, x, top, w, "Day", "day", point.Day, "Time", "time", point.Time);
             list.Add(Text(x, top, w, "Notes", SmallText, Ink.Muted));
             top -= SmallText * 1.3f + 4;
@@ -626,7 +646,8 @@ namespace ChartroomAtSea
         }
 
         private static string LegText(GeoPoint a, GeoPoint b) =>
-            FormatNm(ChartGeometry.DistanceNm(a, b)) + " nm · " + FormatBearing(ChartGeometry.Bearing(a, b));
+            HideDistances ? FormatBearing(ChartGeometry.Bearing(a, b))
+                : FormatNm(ChartGeometry.DistanceNm(a, b)) + " nm · " + FormatBearing(ChartGeometry.Bearing(a, b));
 
         private static List<GeoPoint> PointsOf(List<ChartRoutePoint> points) => points.ConvertAll(p => p.At);
 
@@ -638,11 +659,13 @@ namespace ChartroomAtSea
             list.Add(Check("Show on chart", "route-visible", !route.Hidden, new SheetRect(x, top - Row, w, Row)));
             top -= Row + 8;
             double nm = ChartGeometry.TotalNm(PointsOf(route.Points));
-            top = Lines(list, x, top, w, new[]
+            var summary = new List<string>
             {
-                route.Points.Count + " waypoints · " + FormatNm(nm) + " nm",
-                "Passage " + FormatDuration(nm / chart.SpeedKn) + " at " + FormatNumber(chart.SpeedKn) + " kn"
-            });
+                HideDistances ? route.Points.Count + " waypoints" : route.Points.Count + " waypoints · " + FormatNm(nm) + " nm"
+            };
+            if (!HideTimeReadouts)
+                summary.Add("Passage " + FormatDuration(nm / chart.SpeedKn) + " at " + FormatNumber(chart.SpeedKn) + " kn");
+            top = Lines(list, x, top, w, summary);
             list.Add(Button(new SheetRect(x, top - ButtonHeight, w, ButtonHeight), "Add waypoints", "extend-route"));
             top -= ButtonHeight + 12;
             return Lines(list, x, top, w, new[] { "Drag the route to move it, or click one of its waypoints to edit that point. Add waypoints continues the route from its last one." }, HintText, Ink.Muted);
@@ -653,9 +676,12 @@ namespace ChartroomAtSea
             top = InspectorHeading(list, chart, x, top, w, "Selected search area", "Edit search area", search.Locked);
             top = LabelledField(list, ui, x, top, w, "Looking for", "name", search.Label, "Mission destination");
             // Where the direction was given from, under one heading so each field keeps a short label.
-            list.Add(Text(x, top, w, "Given from", SmallText, Ink.Text));
-            top -= SmallText * 1.3f + 6;
-            top = Pair(list, ui, x, top, w, "Latitude", "lat", FormatDegrees(search.Lat), "Longitude", "lon", FormatDegrees(search.Lon));
+            if (!HideCoordinates)
+            {
+                list.Add(Text(x, top, w, "Given from", SmallText, Ink.Text));
+                top -= SmallText * 1.3f + 6;
+                top = Pair(list, ui, x, top, w, "Latitude", "lat", FormatDegrees(search.Lat), "Longitude", "lon", FormatDegrees(search.Lon));
+            }
             top = Pair(list, ui, x, top, w, "Direction", "bearing", ChartGeometry.FormatDirection(search.Bearing), "Distance nm", "distance", FormatNumber(search.DistanceNm));
             top = Pair(list, ui, x, top, w, "Direction ± °", "spread", FormatNumber(search.SpreadDeg), "Distance ± %", "tolerance", FormatNumber(search.TolerancePct));
             top = IslandAndBoats(list, chart, search, IslandCatalog.Find(search.IslandId), search.BoatIds, search.ShowIsland, x, top, w);
@@ -671,7 +697,7 @@ namespace ChartroomAtSea
         {
             top = InspectorHeading(list, chart, x, top, w, "Selected wind", "Edit wind indicator", wind.Locked);
             top = LabelledField(list, ui, x, top, w, "Label", "name", wind.Label);
-            top = Pair(list, ui, x, top, w, "Latitude", "lat", FormatDegrees(wind.Lat), "Longitude", "lon", FormatDegrees(wind.Lon));
+            if (!HideCoordinates) top = Pair(list, ui, x, top, w, "Latitude", "lat", FormatDegrees(wind.Lat), "Longitude", "lon", FormatDegrees(wind.Lon));
             top = LabelledField(list, ui, x, top, w, "Wind flows toward", "bearing", ChartGeometry.FormatDirection(wind.Bearing), "E or 090");
             top = Pair(list, ui, x, top, w, "Day", "day", wind.Day, "Time", "time", wind.Time);
             return Lines(list, x, top, w, new[] { "The arrow points in the direction the wind is blowing toward." }, HintText, Ink.Muted);
@@ -815,7 +841,18 @@ namespace ChartroomAtSea
                         Rect = new SheetRect(x+i*w/colors.Length, top, w/colors.Length-6, 40) });
                 top -= 12;
             }
-            if (art.IsStroke) top = LabelledField(list, ui, x, top, w, "Thickness (1-40)", "art-width", FormatNumber(art.Width));
+            if (art.IsStroke)
+            {
+                top = LabelledField(list, ui, x, top, w, "Thickness (1-40)", "art-width", FormatNumber(art.Width));
+                if (!art.Locked)
+                {
+                    top -= 40;
+                    var wSlider = Button(new SheetRect(x, top, w, 40), "", "thickness");
+                    wSlider.Fraction = (float)((art.Width - 1) / 39.0);
+                    list.Add(wSlider);
+                    top -= 10;
+                }
+            }
             top = LabelledField(list, ui, x, top, w, "Opacity (%)", "art-opacity", FormatNumber(art.Opacity));
             if (!art.Locked)
             {
@@ -850,7 +887,7 @@ namespace ChartroomAtSea
             top = LabelledField(list, ui, x, top, w, "Name", "name", note.Name, "Optional");
             Choice(list, ui, x, top, (w - 14) / 2, "Size", SizeLabel(note.Size), "size");
             top = Choice(list, ui, x + (w - 14) / 2 + 14, top, (w - 14) / 2, "Colour", ColorLabel(note.Color), "note-color");
-            top = Pair(list, ui, x, top, w, "Latitude", "lat", FormatDegrees(note.Lat), "Longitude", "lon", FormatDegrees(note.Lon));
+            if (!HideCoordinates) top = Pair(list, ui, x, top, w, "Latitude", "lat", FormatDegrees(note.Lat), "Longitude", "lon", FormatDegrees(note.Lon));
             top = Pair(list, ui, x, top, w, "Day", "day", note.Day, "Time", "time", note.Time);
             list.Add(Button(new SheetRect(x, top - ButtonHeight, w, ButtonHeight), "Open note", "open-note"));
             return top - ButtonHeight - 12;
@@ -898,27 +935,26 @@ namespace ChartroomAtSea
         {
             string title = pt.Source == "manual" ? "Manual position" : pt.IsManual ? "Recorded mark" : "Recorded position";
             top = InspectorHeading(list, chart, x, top, w, "Track", title, pt.Locked);
-            var lines = new List<string>
-            {
-                Math.Abs(pt.Lat).ToString("0.000", CultureInfo.InvariantCulture) + "° " + (pt.Lat < 0 ? "S" : "N") + " · " +
-                Math.Abs(pt.Lon).ToString("0.000", CultureInfo.InvariantCulture) + "° " + (pt.Lon < 0 ? "W" : "E")
-            };
+            var lines = new List<string>();
+            if (!HideCoordinates)
+                lines.Add(Math.Abs(pt.Lat).ToString("0.000", CultureInfo.InvariantCulture) + "° " + (pt.Lat < 0 ? "S" : "N") + " · " +
+                    Math.Abs(pt.Lon).ToString("0.000", CultureInfo.InvariantCulture) + "° " + (pt.Lon < 0 ? "W" : "E"));
             if (pt.Day.Length > 0 || pt.Time.Length > 0) lines.Add((pt.Day.Length > 0 ? "Day " + pt.Day : "") + (pt.Time.Length > 0 ? " · " + pt.Time : ""));
             if (pt.Boat.Length > 0) lines.Add("Boat: " + pt.Boat);
             if (pt.Knots.HasValue || pt.Course.HasValue)
             {
-                string sp = pt.Knots.HasValue ? FormatNumber(pt.Knots.Value) + " kn" : "";
+                string sp = pt.Knots.HasValue ? "Spd: " + FormatNumber(pt.Knots.Value) + " kn" : "";
                 string co = pt.Course.HasValue ? FormatBearing(pt.Course.Value) : "";
                 lines.Add(sp.Length > 0 && co.Length > 0 ? sp + " · " + co : sp + co);
             }
             if (pt.WindDeg.HasValue)
             {
                 string wk = pt.WindKnots.HasValue ? " · " + FormatNumber(pt.WindKnots.Value) + " kn" : "";
-                lines.Add("Wind toward " + ChartGeometry.FormatDirection(pt.WindDeg.Value) + wk);
+                lines.Add("Wind: " + ChartGeometry.FormatDirection(pt.WindDeg.Value) + wk);
             }
             if (pt.Hull.HasValue) lines.Add("Hull damage: " + FormatNumber(pt.Hull.Value) + "%");
             top = Lines(list, x, top, w, lines.ToArray());
-            if (pt.Source == "voyage" && pt.HasTime)
+            if (chart.Comparisons.Count > 0 && pt.Source == "voyage" && pt.HasTime)
             {
                 bool isStart = chart.CompareStartId == pt.Id;
                 list.Add(Button(new SheetRect(x, top - ButtonHeight, w, ButtonHeight), isStart ? "Elapsed time starts here" : "Count elapsed time from here", "voyage-compare-start", isStart));
@@ -931,8 +967,11 @@ namespace ChartroomAtSea
         {
             top = InspectorHeading(list, chart, x, top, w, "Navigator fix", fix.Tool, false, lockable: false);
             var lines = new List<string>();
-            if (fix.HasLat) lines.Add("Latitude: " + Math.Abs(fix.FixLat.Value).ToString("0.00", CultureInfo.InvariantCulture) + "° " + (fix.FixLat.Value < 0 ? "S" : "N"));
-            if (fix.HasLon) lines.Add("Longitude: " + Math.Abs(fix.FixLon.Value).ToString("0.00", CultureInfo.InvariantCulture) + "° " + (fix.FixLon.Value < 0 ? "W" : "E"));
+            if (!HideCoordinates)
+            {
+                if (fix.HasLat) lines.Add("Latitude: " + Math.Abs(fix.FixLat.Value).ToString("0.00", CultureInfo.InvariantCulture) + "° " + (fix.FixLat.Value < 0 ? "S" : "N"));
+                if (fix.HasLon) lines.Add("Longitude: " + Math.Abs(fix.FixLon.Value).ToString("0.00", CultureInfo.InvariantCulture) + "° " + (fix.FixLon.Value < 0 ? "W" : "E"));
+            }
             lines.Add("Error: ±" + FormatNumber(fix.Error) + "°");
             if (fix.Day.Length > 0 || fix.Time.Length > 0) lines.Add((fix.Day.Length > 0 ? "Day " + fix.Day : "") + (fix.Time.Length > 0 ? " · " + fix.Time : ""));
             if (fix.Navigator.Length > 0) lines.Add("Navigator: " + fix.Navigator);
@@ -974,11 +1013,35 @@ namespace ChartroomAtSea
         public static bool RouteSummaryShown(ChartData chart, ChartUiState ui) =>
             chart.Layer("routes") && (chart.Route.Count > 0 || (ui.Tool == "route" && ui.ExtendingRoute == null));
 
+        private static void FollowConfirmOverlay(List<SheetElement> list, ChartData chart)
+        {
+            var map = Map(chart);
+            float w = Math.Min(740, map.W - 40), h = 340;
+            var box = new SheetRect(map.CenterX - w / 2, map.CenterY - h / 2, w, h);
+            int start = list.Count;
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = box, Ink = Ink.Sheet });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = box, Ink = Ink.Line });
+            float x = box.X + 24, iw = w - 48, top = box.Top - 24;
+            list.Add(Text(x, top, iw, "Follow live (Voyage Recorder)", TitleText, Ink.Text));
+            top -= TitleText * 1.3f + 14;
+            top = Lines(list, x, top, iw, new[]
+            {
+                "Import previous positions from this save slot onto the chart, or only record new positions from now on?"
+            }, SmallText, Ink.Muted);
+            float gap = 12, cancelW = 130, actionW = (iw - cancelW - gap * 2) / 2;
+            float by = box.Y + 24;
+            list.Add(Button(new SheetRect(x, by, actionW, ButtonHeight), "Import previous", "voyage-follow-import"));
+            list.Add(Button(new SheetRect(x + actionW + gap, by, actionW, ButtonHeight), "Start from now", "voyage-follow-live-only"));
+            list.Add(Button(new SheetRect(x + (actionW + gap) * 2, by, cancelW, ButtonHeight), "Cancel", "voyage-follow-cancel"));
+            for (int i = start; i < list.Count; i++) list[i].Overlay = true;
+        }
+
         private static void RouteSummary(List<SheetElement> list, ChartData chart, ChartUiState ui)
         {
             if (!RouteSummaryShown(chart, ui) || ui.LibraryOpen || ui.BoatsOpen || ui.CompareOpen) return;
             var map = Map(chart);
-            float w = 360, h = 3 * Row + ButtonHeight + 30;
+            int rows = HideTimeReadouts ? 1 : 3;
+            float w = 360, h = rows * Row + ButtonHeight + 30;
             var box = new SheetRect(map.X + 14, map.Y + 14, w, h);
             int start = list.Count;
             list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = box, Ink = Ink.Sheet });
@@ -987,15 +1050,20 @@ namespace ChartroomAtSea
             double nm = ChartGeometry.TotalNm(PointsOf(chart.Route));
             list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(x, top - Row, iw, Row), Text = "Route", Size = SmallText, Ink = Ink.Muted, Center = false });
             list[list.Count - 1].Rect = new SheetRect(x, top - Row / 2 - SmallText * 0.65f, iw, SmallText * 1.3f);
-            list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(x, top - Row, iw, Row), Text = FormatNm(nm) + " nm", Size = SmallText, Ink = Ink.Text, Right = true });
+            if (!HideDistances)
+                list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(x, top - Row, iw, Row), Text = FormatNm(nm) + " nm", Size = SmallText, Ink = Ink.Text, Right = true });
             top -= Row;
             float half = (iw - 14) / 2;
-            list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(x, top - Row / 2 - SmallText * 0.65f, half, SmallText * 1.3f), Text = "Speed kn", Size = SmallText, Ink = Ink.Muted });
-            list.Add(Field(ui, new SheetRect(x + half + 14, top - Row + 4, half, Row - 8), "route-speed", FormatNumber(chart.SpeedKn), false));
-            top -= Row;
-            list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(x, top - Row / 2 - SmallText * 0.65f, half, SmallText * 1.3f), Text = "Passage", Size = SmallText, Ink = Ink.Muted });
-            list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(x, top - Row, iw, Row), Text = FormatDuration(nm / chart.SpeedKn), Size = SmallText, Ink = Ink.Text, Right = true });
-            top -= Row + 8;
+            if (!HideTimeReadouts)
+            {
+                list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(x, top - Row / 2 - SmallText * 0.65f, half, SmallText * 1.3f), Text = "Speed kn", Size = SmallText, Ink = Ink.Muted });
+                list.Add(Field(ui, new SheetRect(x + half + 14, top - Row + 4, half, Row - 8), "route-speed", FormatNumber(chart.SpeedKn), false));
+                top -= Row;
+                list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(x, top - Row / 2 - SmallText * 0.65f, half, SmallText * 1.3f), Text = "Passage", Size = SmallText, Ink = Ink.Muted });
+                list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(x, top - Row, iw, Row), Text = FormatDuration(nm / chart.SpeedKn), Size = SmallText, Ink = Ink.Text, Right = true });
+                top -= Row;
+            }
+            top -= 8;
             list.Add(Button(new SheetRect(x, top - ButtonHeight, half, ButtonHeight), "Save", chart.Route.Count > 0 ? "save-route" : null));
             list.Add(Button(new SheetRect(x + half + 14, top - ButtonHeight, half, ButtonHeight), "Clear", chart.Route.Count > 0 ? "clear-route" : null));
             for (int i = start; i < list.Count; i++) list[i].Overlay = true;
@@ -1327,8 +1395,8 @@ namespace ChartroomAtSea
             top -= SmallText * 1.3f;
             list.Add(Text(x, top, w, "Compare .voyage.json files", TitleText, Ink.Text));
             top -= TitleText * 1.3f + 4;
-            list.Add(Text(x, top, w, Fit("Put .voyage.json files in BepInEx/config/ChartroomAtSea/Voyages", w, HintText), HintText, Ink.Muted));
-            top -= HintText * 1.3f + 8;
+            top = Lines(list, x, top, w, new[] { "Put .voyage.json files in:", "BepInEx/config/ChartroomAtSea/Voyages" }, HintText, Ink.Muted);
+            top -= 4;
 
             if (chart.Comparisons.Count > 0)
             {

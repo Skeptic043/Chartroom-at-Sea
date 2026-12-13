@@ -93,6 +93,7 @@ namespace ChartroomAtSea
     {
         public ArtAsset Asset;
         public IList<double> Points;
+        public IList<double> Pressures;
         public string Name = "", Style = "original", Color = "#382718";
         public double Width = 3, Opacity = 100, BaseZoom = 30, Rotation;
         public double ScreenX = 0.5, ScreenY = 0.5;
@@ -164,6 +165,29 @@ namespace ChartroomAtSea
             return false;
         }
 
+        private static double[] ReadDoubles(Dictionary<string, object> f, string key)
+        {
+            if (f == null || !f.TryGetValue(key, out object raw) || raw == null) return null;
+            if (raw is IList<double> nums)
+            {
+                var copy = new double[nums.Count];
+                for (int i = 0; i < nums.Count; i++) copy[i] = nums[i];
+                return copy;
+            }
+            if (raw is List<object> list)
+            {
+                var copy = new double[list.Count];
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var v = list[i];
+                    if (!(v is double || v is long || v is int)) return null;
+                    copy[i] = Convert.ToDouble(v);
+                }
+                return copy;
+            }
+            return null;
+        }
+
         public static ChartArt Read(Dictionary<string, object> f, bool stroke, Dictionary<string, ArtAsset> assets)
         {
             var art = new ChartArt
@@ -177,16 +201,16 @@ namespace ChartroomAtSea
             {
                 string brush = f.Str("brush");
                 art.Style = Brush.Find(brush) != null ? brush : "fountain";
-                var values = f.Arr("points");
-                if (values == null || values.Count < 2 || values.Count > 32768 || values.Count % 2 != 0) return null;
-                art.Points = new double[values.Count];
-                for (int i = 0; i < values.Count; i++)
+                var pts = ReadDoubles(f, "points");
+                if (pts == null || pts.Length < 2 || pts.Length > 32768 || pts.Length % 2 != 0) return null;
+                for (int i = 0; i < pts.Length; i++)
+                    if (!(Math.Abs(pts[i]) <= 720)) return null;
+                art.Points = pts;
+                var pv = ReadDoubles(f, "pressures");
+                if (pv != null && pv.Length * 2 == art.Points.Count)
                 {
-                    var v = values[i];
-                    if (!(v is double || v is long || v is int)) return null;
-                    double n = Convert.ToDouble(v);
-                    if (!(Math.Abs(n) <= 720)) return null;
-                    art.Points[i] = n;
+                    for (int i = 0; i < pv.Length; i++) pv[i] = ChartData.Clamp(pv[i], 0.05, 1.0);
+                    art.Pressures = pv;
                 }
             }
             else
@@ -235,6 +259,8 @@ namespace ChartroomAtSea
                 {
                     item["brush"] = a.Style;
                     item["points"] = a.Points;
+                    if (a.Pressures != null && a.Pressures.Count * 2 == a.Points.Count)
+                        item["pressures"] = a.Pressures;
                     strokes.Add(item);
                     continue;
                 }

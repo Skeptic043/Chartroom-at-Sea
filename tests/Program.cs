@@ -53,6 +53,9 @@ namespace ChartroomAtSea.Tests
             Run("tool buttons use plain ink and Chart items search says Search...", ToolInkAndSearchChecks);
             Run("pinned artwork stays on view across pan, moves in view space, and reloads", PinnedArtworkStaysOnView);
             Run("undo does not erase live Voyage Recorder positions", UndoKeepsLiveVoyagePositions);
+            Run("save gameId and per-parchment sync opt-in persist across reloads", GameIdAndSyncOptInPersist);
+            Run("ChartSync diffs, applies desktop ops safely across undo, and fits the Sync menu", ChartSyncRoundTripAndUndoSafety);
+            Run("realism toggles hide coordinates, time, and distance/bearing cleanly", RealismHideTogglesWork);
             Console.WriteLine(failures == 0 ? "All tests passed." : failures + " test(s) failed.");
             return failures == 0 ? 0 : 1;
         }
@@ -238,7 +241,7 @@ namespace ChartroomAtSea.Tests
             Check(SheetLayout.Build(chart, picker).Any(e => e.Action == "field:art-reach"), "no eraser adjustment");
             var line = new ChartArt { Width = 2, BaseZoom = 100, Points = new double[] { 0, 0, 1, 0 } };
             Check(!line.Hit(.5, .2, 100, 5) && line.Hit(.5, .2, 100, 20), "eraser reach ignored");
-            var controls = SheetLayout.Build(chart, new ChartUiState { Tool = "draw" });
+            var controls = SheetLayout.Build(chart, new ChartUiState { Tool = "draw", InspectorScroll = 60 });
             Check(controls.Single(e => e.Sample != null && e.SampleBrush == null).Rect.Top < controls.Single(e => e.Action == "opacity").Rect.Y, "brush above opacity");
             foreach (var style in "fine fountain calligraphy dry-ink mechanical sketch graphite charcoal round flat bristle highlighter stipple sponge splatter rake".Split(' '))
             {
@@ -1018,6 +1021,174 @@ namespace ChartroomAtSea.Tests
 
             Check(chart.Redo(), "redo returned false");
             Check(chart.Track.Count == 3, "expected 3 positions after redo (count=" + chart.Track.Count + ")");
+        }
+
+        private static void GameIdAndSyncOptInPersist()
+        {
+            var storeA = LoadedStore();
+            var storeB = LoadedStore();
+            Check(!string.IsNullOrEmpty(storeA.GameId) && !string.IsNullOrEmpty(storeB.GameId), "missing generated gameId");
+            Check(storeA.GameId != storeB.GameId, "two new saves shared the same gameId");
+
+            storeA.GetOrCreate(10).AddLocation(10, 30);
+            storeA.GetOrCreate(20).AddLocation(12, 32);
+            storeA.SetSynced(10, true);
+            Check(storeA.IsSynced(10) && !storeA.IsSynced(20), "sync opt-in state did not match");
+            Check(storeA.ChartKey(10) == "game:" + storeA.GameId + ":10", "unexpected ChartKey");
+
+            var modData = new Dictionary<string, string>();
+            storeA.WriteTo(modData);
+            var reloaded = LoadedStore(modData[ChartStore.Key]);
+            Check(reloaded.GameId == storeA.GameId, "gameId changed across reload");
+            Check(reloaded.IsSynced(10) && !reloaded.IsSynced(20), "sync opt-in did not persist");
+
+            // Legacy v1 saves without gameId or sync flags load cleanly and receive a new gameId.
+            string legacy = "{\"version\":1,\"charts\":[{\"item\":5,\"chart\":{}}]}";
+            var fromLegacy = LoadedStore(legacy);
+            Check(fromLegacy.Get(5) != null, "legacy chart failed to load");
+            Check(!string.IsNullOrEmpty(fromLegacy.GameId), "legacy save did not receive a gameId");
+            Check(!fromLegacy.IsSynced(5), "legacy chart defaulted to synced");
+        }
+
+        private static void ChartSyncRoundTripAndUndoSafety()
+        {
+            const string png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+            var chart = new ChartData();
+            chart.Pan(250, -120);
+            chart.Layers["grid"] = false;
+            double savedLon = chart.ViewLon, savedLat = chart.ViewLat, savedZoom = chart.Zoom;
+
+            // Local edit #1 (undoable)
+            var localLoc = chart.AddLocation(10, 30);
+            localLoc.Name = "Local isle";
+
+            var shadow = ChartSync.CreateShadow(chart);
+            var secondLoc = chart.AddLocation(12, 32);
+            secondLoc.Name = "Second isle";
+            var outOps = ChartSync.Diff(shadow, "game:test:1", chart);
+            Check(outOps.Count == 1, "expected 1 diff op for new location, got " + outOps.Count);
+
+            // Incoming desktop op adds a note; must not clobber local view/layers and must survive Undo!
+            var incomingOps = new List<object>
+            {
+                new Dictionary<string, object>
+                {
+                    ["op"] = "put",
+                    ["chartId"] = "game:test:1",
+                    ["list"] = "notes",
+                    ["item"] = new Dictionary<string, object>
+                    {
+                        ["id"] = "note-desktop-1",
+                        ["lat"] = 31.0,
+                        ["lon"] = 11.0,
+                        ["name"] = "Desktop note",
+                        ["text"] = "Added from PC",
+                        ["day"] = "",
+                        ["time"] = ""
+                    },
+                    ["base"] = null,
+                    ["after"] = null
+                }
+            };
+            Check(ChartSync.ApplyOps(chart, incomingOps), "ApplyOps returned false");
+            Check(chart.Notes.Count == 1 && chart.Notes[0].Id == "note-desktop-1", "desktop note missing");
+            Check(Math.Abs(chart.ViewLon - savedLon) < 1e-9 && Math.Abs(chart.ViewLat - savedLat) < 1e-9 && Math.Abs(chart.Zoom - savedZoom) < 1e-9, "view changed on incoming op");
+            Check(!chart.Layer("grid"), "layers changed on incoming op");
+
+            // Undoing local edit #2 must remove Second isle while keeping Desktop note!
+            Check(chart.Undo(), "undo failed");
+            Check(chart.Features.Count == 1 && chart.Features[0].Id == localLoc.Id, "undo did not revert local location");
+            Check(chart.Notes.Count == 1 && chart.Notes[0].Id == "note-desktop-1", "undo erased desktop note");
+
+            // Asset deduplication omits PNG for known asset IDs.
+            var asset = ArtAsset.Read("asset-1", png);
+            chart.Place(new ChartArt { Asset = asset, Name = "Rose", Width = 64 });
+            var payload = ChartSync.BuildChartPayload(chart, new HashSet<string> { "asset-1" });
+            var assets = payload.Arr("imageAssets");
+            Check(assets != null && assets.Count == 1 && ((Dictionary<string, object>)assets[0]).Str("png") == "", "known asset PNG was not omitted");
+
+            // ApplyReplace ("Use desktop Chartroom chart") overwrites content as an undoable step while preserving view.
+            var desktopChart = new ChartData();
+            desktopChart.AddLocation(15, 35).Name = "Desktop replacement";
+            ChartSync.ApplyReplace(chart, desktopChart.ToJson());
+            Check(chart.Features.Count == 1 && chart.Features[0].Name == "Desktop replacement", "ApplyReplace did not apply desktop chart");
+            Check(Math.Abs(chart.ViewLon - savedLon) < 1e-9, "ApplyReplace changed view");
+            Check(chart.Undo(), "ApplyReplace was not undoable");
+            Check(chart.Features.Count == 1 && chart.Features[0].Id == localLoc.Id, "undoing ApplyReplace did not restore prior parchment");
+
+            // Multi-stroke sync: incoming stroke op preserves existing strokes and round-trips pressures.
+            var stroke1 = new ChartArt { Id = "stroke-1", Lat = 10, Lon = 20, Style = "fountain", Width = 4, BaseZoom = 30, Points = new double[] { 0, 0, 1, 1 }, Pressures = new double[] { 0.3, 0.9 } };
+            chart.Art.Add(stroke1);
+            var incomingStroke = new List<object>
+            {
+                new Dictionary<string, object>
+                {
+                    ["op"] = "put",
+                    ["chartId"] = "game:test:1",
+                    ["list"] = "strokes",
+                    ["item"] = new Dictionary<string, object>
+                    {
+                        ["id"] = "stroke-2", ["lat"] = 11.0, ["lon"] = 21.0, ["brush"] = "round",
+                        ["color"] = "#337bc7", ["width"] = 5.0, ["opacity"] = 100.0, ["baseZoom"] = 30.0,
+                        ["points"] = new List<object> { 0.0, 0.0, 0.5, 0.5 },
+                        ["pressures"] = new List<object> { 0.2, 0.8 }
+                    }
+                }
+            };
+            Check(ChartSync.ApplyOps(chart, incomingStroke), "ApplyOps failed for incoming stroke");
+            int strokeCount = 0;
+            ChartArt syncedS2 = null;
+            foreach (var a in chart.Art) if (a.IsStroke) { strokeCount++; if (a.Id == "stroke-2") syncedS2 = a; }
+            Check(strokeCount == 2, "existing stroke was dropped when incoming stroke applied (count=" + strokeCount + ")");
+            Check(syncedS2?.Pressures != null && syncedS2.Pressures.Count == 2 && Math.Abs(syncedS2.Pressures[1] - 0.8) < 1e-6, "stroke pressures did not round-trip");
+
+            // Sync menu fits on the sheet and uses the updated wording.
+            var ui = new ChartUiState { OpenMenu = "Sync", DesktopSynced = true, DesktopSyncStatus = "Connected", MapMenu = true };
+            var elems = SheetLayout.Build(chart, ui);
+            Check(elems.Exists(e => e.Text == "Sync with desktop app"), "Sync menu checkbox label mismatch");
+            Check(elems.Exists(e => e.Text == "Connected"), "Sync menu status text mismatch");
+            foreach (var e in elems)
+                Check(e.Rect.X >= 0 && e.Rect.Y >= 0 && e.Rect.Right <= SheetLayout.Width && e.Rect.Top <= SheetLayout.Height, "Sync menu element overflowed sheet");
+        }
+
+        private static void RealismHideTogglesWork()
+        {
+            var chart = new ChartData();
+            var loc = chart.AddLocation(10, 20);
+            loc.Name = "Test Isle";
+            chart.AddRoutePoint(10, 20);
+            chart.AddRoutePoint(11, 21);
+            chart.Select(loc.Id, false);
+            var ui = new ChartUiState();
+            try
+            {
+                SheetLayout.HideCoordinates = true;
+                SheetLayout.HideTimeReadouts = true;
+                SheetLayout.HideDistances = true;
+                var elems = SheetLayout.Build(chart, ui);
+                Check(!elems.Exists(e => e.Text == "Latitude" || e.Text == "Longitude"), "coordinates were not hidden");
+                Check(!elems.Exists(e => e.Text == "Passage" || e.Text == "Speed kn"), "route time readouts were not hidden");
+                Check(!elems.Exists(e => e.Text != null && e.Text.EndsWith(" nm")), "route distance readout was not hidden");
+                // Measure line inspector hides distance when HideDistances is on, while keeping bearing visible.
+                chart.Measure = new ChartMeasure { Id = "m1", Lat = 10, Lon = 20, EndLat = 11, EndLon = 21 };
+                chart.Select("m1", false);
+                var mElems = SheetLayout.Build(chart, ui);
+                Check(!mElems.Exists(e => e.Text != null && e.Text.StartsWith("Distance")), "measure distance was not hidden");
+                Check(mElems.Exists(e => e.Text != null && e.Text.StartsWith("Bearing")), "measure bearing should remain visible");
+                // Follow live confirmation overlay fits on the sheet.
+                var fElems = SheetLayout.Build(chart, new ChartUiState { FollowConfirmOpen = true });
+                Check(fElems.Exists(e => e.Text == "Import previous") && fElems.Exists(e => e.Text == "Start from now") && fElems.Exists(e => e.Text == "Cancel"), "Follow live confirm buttons missing");
+                foreach (var e in fElems)
+                    Check(e.Rect.X >= 0 && e.Rect.Y >= 0 && e.Rect.Right <= SheetLayout.Width && e.Rect.Top <= SheetLayout.Height, "Follow live confirm overflowed sheet");
+                foreach (var e in elems)
+                    Check(e.Rect.X >= 0 && e.Rect.Y >= 0 && e.Rect.Right <= SheetLayout.Width && e.Rect.Top <= SheetLayout.Height, "hidden-info layout overflowed sheet");
+            }
+            finally
+            {
+                SheetLayout.HideCoordinates = false;
+                SheetLayout.HideTimeReadouts = false;
+                SheetLayout.HideDistances = false;
+            }
         }
     }
 }

@@ -304,7 +304,7 @@ namespace ChartroomAtSea
                 bool isMajor = NearlyMultiple(lon, step);
                 chart.ToSheet(map, lon, 0, out double x, out _);
                 fills.Rect(new SheetRect((float)x - (isMajor ? 1.2f : 0.6f), map.Y, isMajor ? 2.4f : 1.2f, map.H), isMajor ? major : minor);
-                if (isMajor && chart.Layer("labels") && NearlyMultiple(lon, step * labelEvery))
+                if (isMajor && chart.Layer("labels") && !SheetLayout.HideCoordinates && NearlyMultiple(lon, step * labelEvery))
                     MapLabel(SheetLayout.FormatGridLabel(lon, false, step), (float)x + 8, map.Top - 6, SheetLayout.GridLabel, Ink.Muted, TextAnchor.UpperLeft);
             }
             for (double lat = System.Math.Ceiling(south / unit) * unit; lat <= north; lat += unit)
@@ -312,7 +312,7 @@ namespace ChartroomAtSea
                 bool isMajor = NearlyMultiple(lat, step);
                 chart.ToSheet(map, 0, lat, out _, out double y);
                 fills.Rect(new SheetRect(map.X, (float)y - (isMajor ? 1.2f : 0.6f), map.W, isMajor ? 2.4f : 1.2f), isMajor ? major : minor);
-                if (isMajor && chart.Layer("labels") && NearlyMultiple(lat, step * labelEvery))
+                if (isMajor && chart.Layer("labels") && !SheetLayout.HideCoordinates && NearlyMultiple(lat, step * labelEvery))
                     MapLabel(SheetLayout.FormatGridLabel(lat, true, step), map.X + 10, (float)y - 4, SheetLayout.GridLabel, Ink.Muted, TextAnchor.UpperLeft);
             }
         }
@@ -346,11 +346,15 @@ namespace ChartroomAtSea
             if (length < 1) return;
             // Distance and bearing beside the line; the passage time is in the inspector, keeping the chart clear.
             var line = new ChartMeasure { Lon = lon, Lat = lat, EndLon = endLon, EndLat = endLat };
-            string text = SheetLayout.FormatNm(SheetLayout.MeasureNm(line)) + " nm\n" + SheetLayout.FormatBearing(SheetLayout.MeasureBearing(line));
+            string bearing = SheetLayout.FormatBearing(SheetLayout.MeasureBearing(line));
+            string text = SheetLayout.HideDistances ? bearing : SheetLayout.FormatNm(SheetLayout.MeasureNm(line)) + " nm\n" + bearing;
             // Beside the middle of the line on its upper side, pushed out by the label's own half-width as the line
             // steepens (desktop places it so), so the line never runs through it.
             string[] rows = text.Split('\n');
-            float halfWidth = Mathf.Max(TextWidth(rows[0], SheetLayout.MapLabel), TextWidth(rows[1], SheetLayout.MapLabel)) / 2 + 6, halfHeight = SheetLayout.MapLabel * 1.2f;
+            float halfWidth = 0;
+            foreach (var r in rows) halfWidth = Mathf.Max(halfWidth, TextWidth(r, SheetLayout.MapLabel));
+            halfWidth = halfWidth / 2 + 6;
+            float halfHeight = SheetLayout.MapLabel * (rows.Length > 1 ? 1.2f : 0.65f);
             var normal = new Vector2(-along.y, along.x);
             if (normal.y < 0) normal = -normal;
             float offset = Mathf.Abs(normal.x) * halfWidth + Mathf.Abs(normal.y) * halfHeight + 8;
@@ -419,10 +423,15 @@ namespace ChartroomAtSea
             }
             if (!selected || length < 1) return;
             foreach (var end in new[] { a, b }) { fills.Circle(end, 6.5f * S, Color(Ink.Halo)); fills.Circle(end, 4.5f * S, ink); }
-            string text = SheetLayout.FormatNm(SheetLayout.MeasureNm(line)) + " nm\n" + SheetLayout.FormatBearing(SheetLayout.MeasureBearing(line));
+            string bearing = SheetLayout.FormatBearing(SheetLayout.MeasureBearing(line));
+            string text = SheetLayout.HideDistances ? bearing : SheetLayout.FormatNm(SheetLayout.MeasureNm(line)) + " nm\n" + bearing;
             var normal = new Vector2(-along.y, along.x);
             if (normal.y < 0) normal = -normal;
-            float halfWidth = Mathf.Max(TextWidth(text.Split('\n')[0], SheetLayout.MapLabel), TextWidth(text.Split('\n')[1], SheetLayout.MapLabel)) / 2 + 6, halfHeight = SheetLayout.MapLabel * 1.2f;
+            string[] rows = text.Split('\n');
+            float halfWidth = 0;
+            foreach (var r in rows) halfWidth = Mathf.Max(halfWidth, TextWidth(r, SheetLayout.MapLabel));
+            halfWidth = halfWidth / 2 + 6;
+            float halfHeight = SheetLayout.MapLabel * (rows.Length > 1 ? 1.2f : 0.65f);
             var centre = (a + b) / 2 + normal * (Mathf.Abs(normal.x) * halfWidth + Mathf.Abs(normal.y) * halfHeight + 8);
             LabelWithHalo(text, centre.x, centre.y, Ink.Accent, TextAnchor.MiddleCenter, true);
         }
@@ -651,8 +660,9 @@ namespace ChartroomAtSea
                 if (arrows && chart.Layer("routeDistances") && chart.Layer("labels"))
                 {
                     var mid = (a + b) / 2;
-                    // The distance with the heading under it, centred on the leg.
-                    LabelWithHalo(SheetLayout.FormatNm(leg.Nm) + " nm\n" + System.Math.Round(leg.Bearing).ToString(System.Globalization.CultureInfo.InvariantCulture) + "°",
+                    // The distance with the heading under it, centred on the leg (or heading only when distances are hidden).
+                    string bearing = System.Math.Round(leg.Bearing).ToString(System.Globalization.CultureInfo.InvariantCulture) + "°";
+                    LabelWithHalo(SheetLayout.HideDistances ? bearing : SheetLayout.FormatNm(leg.Nm) + " nm\n" + bearing,
                         mid.x, mid.y, Ink.Text, TextAnchor.MiddleCenter);
                 }
             }

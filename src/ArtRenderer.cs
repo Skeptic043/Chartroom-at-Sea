@@ -84,26 +84,39 @@ namespace ChartroomAtSea
             return atlas;
         }
 
+        private static float PressureScale(ChartArt art, int index, float t = 0f)
+        {
+            if (art.Pressures == null || art.Pressures.Count == 0) return 1f;
+            int a = Mathf.Clamp(index, 0, art.Pressures.Count - 1);
+            int b = Mathf.Clamp(index + (t > 0f ? 1 : 0), 0, art.Pressures.Count - 1);
+            float p = Mathf.Lerp((float)art.Pressures[a], (float)art.Pressures[b], t);
+            return 0.25f + 0.95f * Mathf.Clamp(p, 0.05f, 1f);
+        }
+
         private static void StampStroke(MeshBuilder mesh, List<Vector2> points, float width, Color color, ChartArt art, Brush brush)
         {
             var uv = tipRects[brush.Id];
             color.a *= brush.Opacity;
             long seed = 17;
-            void Stamp(Vector2 centre)
+            void Stamp(Vector2 centre, float scale)
             {
+                float w = width * scale;
                 float angle = brush.Rotate ? (seed = seed*16807%2147483647)/2147483647f * Mathf.PI*2 : 0;
-                var dx = new Vector2(Mathf.Cos(angle), -Mathf.Sin(angle))*(width/2);
+                var dx = new Vector2(Mathf.Cos(angle), -Mathf.Sin(angle))*(w/2);
                 var dy = new Vector2(-dx.y,dx.x)*(uv.height/uv.width);
                 mesh.Stamp(centre, dx, dy, color, uv);
             }
-            Stamp(points[0]);
+            Stamp(points[0], PressureScale(art, 0));
             double spacing = Math.Max(.4, art.Width*brush.Spacing), next = spacing;
             for (int i = 1; i < points.Count; i++)
             {
                 double dx = art.Points[2*i]-art.Points[2*i-2], dy = art.Points[2*i+1]-art.Points[2*i-1];
                 double length = Math.Sqrt(dx*dx+dy*dy)*art.BaseZoom;
                 for (; next <= length; next += Math.Max(spacing, length/128))
-                    Stamp(Vector2.Lerp(points[i-1],points[i],(float)(next/length)));
+                {
+                    float frac = (float)(next/length);
+                    Stamp(Vector2.Lerp(points[i-1],points[i],frac), PressureScale(art, i - 1, frac));
+                }
                 next -= length;
             }
         }
@@ -120,21 +133,42 @@ namespace ChartroomAtSea
             if (art.Style == "fine" || art.Style == "highlighter") width *= 2*brush.Radius;
             if (points.Count == 1)
             {
+                float w0 = width * PressureScale(art, 0);
                 var centre = points[0];
                 if (art.Style == "flat" || art.Style == "calligraphy" || art.Style == "highlighter")
                 {
-                    var dx = (art.Style == "calligraphy" ? new Vector2(.8f,.6f) : Vector2.right)*width/2;
+                    var dx = (art.Style == "calligraphy" ? new Vector2(.8f,.6f) : Vector2.right)*w0/2;
                     var dy = new Vector2(-dx.y,dx.x)*.38f;
                     mesh.Quad(centre-dx-dy,centre-dx+dy,centre+dx+dy,centre+dx-dy,color);
                 }
-                else mesh.Circle(centre,Mathf.Max(.5f*S,width*(art.Style == "mechanical" ? .14f : .5f)),color);
+                else mesh.Circle(centre,Mathf.Max(.5f*S,w0*(art.Style == "mechanical" ? .14f : .5f)),color);
                 return;
             }
             if (art.Style == "round" || art.Style == "fine")
             {
-                mesh.Pen(points, width, color);
-                mesh.Cap(points[0], points[1], width/2, color);
-                mesh.Cap(points[points.Count-1], points[points.Count-2], width/2, color);
+                if (art.Pressures != null && art.Pressures.Count == points.Count)
+                {
+                    for (int i = 1; i < points.Count; i++)
+                    {
+                        float r0 = width * PressureScale(art, i - 1) / 2f;
+                        float r1 = width * PressureScale(art, i) / 2f;
+                        var seg = points[i] - points[i - 1];
+                        float len = seg.magnitude;
+                        if (len > 0.001f)
+                        {
+                            var n = new Vector2(-seg.y, seg.x) / len;
+                            mesh.Quad(points[i - 1] - n * r0, points[i - 1] + n * r0, points[i] + n * r1, points[i] - n * r1, color);
+                        }
+                        mesh.Circle(points[i - 1], r0, color);
+                    }
+                    mesh.Circle(points[points.Count - 1], width * PressureScale(art, points.Count - 1) / 2f, color);
+                }
+                else
+                {
+                    mesh.Pen(points, width, color);
+                    mesh.Cap(points[0], points[1], width/2, color);
+                    mesh.Cap(points[points.Count-1], points[points.Count-2], width/2, color);
+                }
             }
             else if (art.Style == "highlighter")
             {
@@ -179,13 +213,15 @@ namespace ChartroomAtSea
                 float pressure = id == "fountain" ? .36f+.72f*alignment : id == "flat" ? .87f+.29f*alignment : 1;
                 for (int j = distance > 0 ? 1 : 0; j <= steps; j++)
                 {
+                    float t = (float)j / steps;
+                    float stylus = PressureScale(art, i - 1, t);
                     double at = distance+pixels*j/steps;
                     float fade = taper ? .15f+.85f*(float)Math.Min(1,Math.Min(at/art.Width,Math.Max(0,total-at)/(2*art.Width))) : 1;
-                    var centre = points[i-1] + delta*((float)j/steps);
+                    var centre = points[i-1] + delta*t;
                     for (int k = 0; k < count; k++)
                     {
                         float offset = (k-(count-1)/2f)*brush.Pitch + (Noise()-.5f)*brush.Jitter;
-                        float radius = brush.Radius*pressure*(1-brush.Grain*Noise())*fade;
+                        float radius = brush.Radius*pressure*stylus*(1-brush.Grain*Noise())*fade;
                         var a = centre + axis*(offset-radius);
                         var b = centre + axis*(offset+radius);
                         if (distance > 0 || j > 0)

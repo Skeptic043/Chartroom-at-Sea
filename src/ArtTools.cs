@@ -33,8 +33,8 @@ namespace ChartroomAtSea
                 }
                 return;
             }
-            if (Ui.Pen.BaseZoom == 0) Ui.Pen.BaseZoom = chart.Zoom / ChartData.SheetPerScreen;
             Ui.Draft = (ChartArt)Ui.Pen.Clone();
+            Ui.Draft.BaseZoom = chart.Zoom / ChartData.SheetPerScreen;
             Ui.Draft.Lon = lon; Ui.Draft.Lat = lat;
             Ui.Draft.Points = new List<double> { 0, 0 };
             pressButton = 0;

@@ -17,6 +17,7 @@
     <Compile Include="..\src\Brush.cs" Link="Shared\Brush.cs" />
     <Compile Include="..\src\ChartData.cs" Link="Shared\ChartData.cs" />
     <Compile Include="..\src\ChartStore.cs" Link="Shared\ChartStore.cs" />
+    <Compile Include="..\src\ChartSync.cs" Link="Shared\ChartSync.cs" />
     <Compile Include="..\src\SheetLayout.cs" Link="Shared\SheetLayout.cs" />
     <Compile Include="..\src\Triangulator.cs" Link="Shared\Triangulator.cs" />
     <Compile Include="..\src\IslandCatalog.cs" Link="Shared\IslandCatalog.cs" />

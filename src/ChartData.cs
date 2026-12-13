@@ -158,6 +158,9 @@ namespace ChartroomAtSea
 
         /// <summary>Selected item ids, the primary (shown in the inspector) last.</summary>
         public readonly List<string> Selection = new List<string>();
+        /// <summary>Monotonic counter bumped whenever synced chart content mutates, avoiding idle diff allocations.</summary>
+        internal int SyncVersion;
+        internal void MarkSyncedDirty() => SyncVersion++;
 
         internal sealed class State
         {
@@ -330,6 +333,7 @@ namespace ChartroomAtSea
         /// <summary>Call before changing items.</summary>
         public void Record()
         {
+            SyncVersion++;
             undo.Add(Snapshot());
             if (undo.Count > UndoLimit) undo.RemoveAt(0);
             redo.Clear();
@@ -337,14 +341,85 @@ namespace ChartroomAtSea
 
         public bool CanUndo => undo.Count > 0;
         public bool CanRedo => redo.Count > 0;
-        public bool Undo() => Swap(undo, redo);
-        public bool Redo() => Swap(redo, undo);
+        public bool Undo() { bool ok = Swap(undo, redo); if (ok) SyncVersion++; return ok; }
+        public bool Redo() { bool ok = Swap(redo, undo); if (ok) SyncVersion++; return ok; }
 
         /// <summary>Applies an outside live change (such as Voyage Recorder) to every undo/redo snapshot so Undo never erases live data.</summary>
         internal void ApplyToHistory(Action<State> mutate)
         {
             foreach (var s in undo) mutate(s);
             foreach (var s in redo) mutate(s);
+        }
+
+        /// <summary>Replaces all synced chart content from <paramref name="source"/> while keeping local view, panels, and layers intact.</summary>
+        internal void CopySyncedFrom(ChartData source)
+        {
+            Features = CloneAll(source.Features);
+            Measure = (ChartMeasure)source.Measure?.Clone();
+            Lines = CloneAll(source.Lines);
+            Route = CloneAll(source.Route);
+            SavedRoutes = CloneAll(source.SavedRoutes);
+            Winds = CloneAll(source.Winds);
+            Searches = CloneAll(source.Searches);
+            Art = CloneAll(source.Art);
+            Notes = CloneAll(source.Notes);
+            DrPositions = CloneAll(source.DrPositions);
+            Track = CloneAll(source.Track);
+            NavigatorFixes = CloneAll(source.NavigatorFixes);
+            Comparisons = new List<ChartComparison>(source.Comparisons);
+            Visits = new List<ChartVisit>(source.Visits);
+            DismissedNotes = new List<string>(source.DismissedNotes);
+            DismissedFixes = new List<string>(source.DismissedFixes);
+            Recording = source.Recording;
+            CompareStartId = source.CompareStartId;
+            MeasureSpeedKn = source.MeasureSpeedKn;
+            SpeedKn = source.SpeedKn;
+            DrPercent = source.DrPercent;
+            Extra = new Dictionary<string, object>(source.Extra);
+            FollowAnchors();
+            Selection.RemoveAll(id => !Exists(id));
+            SyncVersion++;
+        }
+
+        /// <summary>Applies incoming desktop/phone ops to every undo/redo snapshot so undoing a local edit never reverts external changes.</summary>
+        internal void ApplyExternalOpsToHistory(List<object> ops)
+        {
+            ApplyToHistory(s =>
+            {
+                var temp = new ChartData
+                {
+                    Features = CloneAll(s.Features),
+                    Measure = (ChartMeasure)s.Measure?.Clone(),
+                    Lines = CloneAll(s.Lines),
+                    Route = CloneAll(s.Route),
+                    SavedRoutes = CloneAll(s.SavedRoutes),
+                    Winds = CloneAll(s.Winds),
+                    Searches = CloneAll(s.Searches),
+                    Art = CloneAll(s.Art),
+                    Notes = CloneAll(s.Notes),
+                    DrPositions = CloneAll(s.DrPositions),
+                    Track = CloneAll(s.Track),
+                    NavigatorFixes = CloneAll(s.NavigatorFixes),
+                    DrPercent = s.DrPercent,
+                    Extra = new Dictionary<string, object>(Extra)
+                };
+                var json = temp.ToJson();
+                if (!ChartSync.ApplyOpsToJson(json, ops)) return;
+                var updated = FromJson(json);
+                s.Features = CloneAll(updated.Features);
+                s.Measure = (ChartMeasure)updated.Measure?.Clone();
+                s.Lines = CloneAll(updated.Lines);
+                s.Route = CloneAll(updated.Route);
+                s.SavedRoutes = CloneAll(updated.SavedRoutes);
+                s.Winds = CloneAll(updated.Winds);
+                s.Searches = CloneAll(updated.Searches);
+                s.Art = CloneAll(updated.Art);
+                s.Notes = CloneAll(updated.Notes);
+                s.DrPositions = CloneAll(updated.DrPositions);
+                s.Track = CloneAll(updated.Track);
+                s.NavigatorFixes = CloneAll(updated.NavigatorFixes);
+                s.DrPercent = updated.DrPercent;
+            });
         }
 
         private bool Swap(List<State> from, List<State> to)
@@ -1393,7 +1468,7 @@ namespace ChartroomAtSea
                 foreach (var f in Each(key))
                 {
                     var art = ChartArt.Read(f, key == "strokes", assets);
-                    if (art != null && Take(f, art, "points", "assetId", "color", "width", "opacity", "baseZoom", "name", "style", "rotation", "fixed", "screenX", "screenY"))
+                    if (art != null && Take(f, art, "points", "pressures", "assetId", "color", "width", "opacity", "baseZoom", "name", "style", "rotation", "fixed", "screenX", "screenY"))
                         chart.Art.Add(art);
                 }
             foreach (var f in Each("notes"))

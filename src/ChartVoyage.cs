@@ -943,6 +943,7 @@ namespace ChartroomAtSea
                 }
             }
 
+            if (changed) chart.MarkSyncedDirty();
             return changed;
         }
     }
@@ -959,6 +960,7 @@ namespace ChartroomAtSea
         public Dictionary<string, string> RecorderKeys;
         public string CompareStartId;
         public bool FollowLive;
+        public long FollowStartOffset;
 
         /// <summary>Adds a manual position on the track (undoable), useful alongside Navigator fixes.</summary>
         public ChartTrackPoint AddManualTrackPoint(double lon, double lat)
@@ -1145,11 +1147,14 @@ namespace ChartroomAtSea
             if (Recording != null) json["recording"] = Recording;
             if (!string.IsNullOrEmpty(CompareStartId)) json["compareStartId"] = CompareStartId;
             if (FollowLive) json["followLive"] = true;
+            if (FollowStartOffset > 0) json["followStartOffset"] = FollowStartOffset;
         }
 
         private void ReadVoyage(Dictionary<string, object> json, HashSet<string> ids)
         {
             FollowLive = json.Bool("followLive") ?? false;
+            FollowStartOffset = (long)(json.Num("followStartOffset") ?? 0);
+            if (FollowStartOffset < 0) FollowStartOffset = 0;
             CompareStartId = json.Str("compareStartId");
             Recording = json.Obj("recording");
             if (Recording?.Obj("keys") is Dictionary<string, object> ks)

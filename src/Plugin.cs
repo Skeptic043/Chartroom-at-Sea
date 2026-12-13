@@ -11,7 +11,7 @@ namespace ChartroomAtSea
     {
         public const string Guid = "com.skeptic043.sailwind.chartroomatsea";
         public const string Name = "Chartroom at Sea";
-        public const string Version = "0.3.6";
+        public const string Version = "0.4.6";
 
         internal static ManualLogSource Log;
         // Sailwind plays one game per launch (quitting exits the game). A new game starts with no charts; loading
@@ -27,6 +27,13 @@ namespace ChartroomAtSea
         internal static ConfigEntry<string> PictureFolders;
         /// <summary>Shows the Map menu, whose layers reveal where things really are. Off by default.</summary>
         internal static ConfigEntry<bool> MapMenu;
+        /// <summary>Optional realism toggles to hide coordinates, passage times, or distance readouts.</summary>
+        internal static ConfigEntry<bool> HideCoordinates;
+        internal static ConfigEntry<bool> HideTimeReadouts;
+        internal static ConfigEntry<bool> HideDistances;
+        /// <summary>Connects locally to desktop Sailwind Chartroom for opted-in parchments.</summary>
+        internal static ConfigEntry<bool> DesktopSyncEnabled;
+        internal static ConfigEntry<int> DesktopSyncPort;
         /// <summary>The ink for selected items and switched-on options, as a hex colour.</summary>
         internal static ConfigEntry<UnityEngine.Color> HighlightColor;
         internal static ConfigEntry<UnityEngine.Color> TrackDayColor;
@@ -50,6 +57,16 @@ namespace ChartroomAtSea
                 "Folders to choose artwork from, separated by |. Subfolders are included. PNG, JPEG, GIF and BMP are supported everywhere; WebP is supported on Windows. Example: D:\\Art | E:\\Sailwind\\Charts");
             MapMenu = Config.Bind("Chart", "Enable map menu", false,
                 "Adds the Map menu to the chart which shows options to display real map locations");
+            HideCoordinates = Config.Bind("Chart", "Hide coordinates", false,
+                "Hides latitude and longitude coordinates on the grid and in inspectors.");
+            HideTimeReadouts = Config.Bind("Chart", "Hide time readouts", false,
+                "Hides estimated passage time readouts on measure lines, kept lines, and routes.");
+            HideDistances = Config.Bind("Chart", "Hide distances", false,
+                "Hides distance readouts (nm) on measure lines, kept lines, and routes.");
+            DesktopSyncEnabled = Config.Bind("Sync", "Sync with desktop Chartroom", true,
+                "Allows opted-in parchments to connect live to desktop Sailwind Chartroom on this PC (127.0.0.1). Turn on Connect to Sailwind under File > Game link in desktop Chartroom as well.");
+            DesktopSyncPort = Config.Bind("Sync", "Desktop Chartroom port", 47821,
+                "Local port used to connect to desktop Sailwind Chartroom (default 47821).");
             HighlightColor = BindColor("Chart", "Highlight color", ChartRenderer.DefaultHighlight, "Changes highlight color", c => ChartRenderer.Highlight = c);
             TrackDayColor = BindColor("Chart", "Track day color", ChartRenderer.DefaultTrackDay, "Color of Voyage Recorder track lines, day dots, and latest position.", c => ChartRenderer.TrackDayColor = c);
             TrackNightColor = BindColor("Chart", "Track night color", ChartRenderer.DefaultTrackNight, "Color of Voyage Recorder night position rings.", c => ChartRenderer.TrackNightColor = c);
@@ -58,18 +75,32 @@ namespace ChartroomAtSea
             GameWorld.Install();
             ChartShops.Install();
             VoyageFollower.Install(gameObject);
+            DesktopSync.Install(gameObject);
+            DesktopSyncEnabled.SettingChanged += (_, __) => DesktopSync.OnSettingsChanged();
+            DesktopSyncPort.SettingChanged += (_, __) => DesktopSync.OnSettingsChanged();
             ChartMap.Enabled = MapMenu.Value;
             MapMenu.SettingChanged += (_, __) =>
             {
                 ChartMap.Enabled = MapMenu.Value; // the map islands show only while the Map menu is on
-                foreach (var parchment in UnityEngine.Object.FindObjectsOfType<ChartParchment>()) parchment.Redraw();
+                RedrawAllParchments();
             };
+            SheetLayout.HideCoordinates = HideCoordinates.Value;
+            SheetLayout.HideTimeReadouts = HideTimeReadouts.Value;
+            SheetLayout.HideDistances = HideDistances.Value;
+            HideCoordinates.SettingChanged += (_, __) => { SheetLayout.HideCoordinates = HideCoordinates.Value; RedrawAllParchments(); };
+            HideTimeReadouts.SettingChanged += (_, __) => { SheetLayout.HideTimeReadouts = HideTimeReadouts.Value; RedrawAllParchments(); };
+            HideDistances.SettingChanged += (_, __) => { SheetLayout.HideDistances = HideDistances.Value; RedrawAllParchments(); };
             var harmony = new Harmony(Guid);
             Patch(harmony, typeof(PrefabsDirectory), "Start", nameof(Patches.DirectoryStartPrefix), prefix: true);
             Patch(harmony, typeof(SaveLoadManager), "LoadModData", nameof(Patches.LoadModDataPostfix), prefix: false);
             Patch(harmony, typeof(SaveLoadManager), "SaveModData", nameof(Patches.SaveModDataPrefix), prefix: true);
             Patch(harmony, typeof(StartMenu), "LateUpdate", nameof(Patches.StartMenuLateUpdatePrefix), prefix: true);
             Patch(harmony, typeof(InventoryHotkeys), "Update", nameof(Patches.InventoryHotkeysPrefix), prefix: true);
+        }
+
+        private static void RedrawAllParchments()
+        {
+            foreach (var parchment in UnityEngine.Object.FindObjectsOfType<ChartParchment>()) parchment.Redraw();
         }
 
         private ConfigEntry<UnityEngine.Color> BindColor(string section, string key, UnityEngine.Color fallback, string description, Action<UnityEngine.Color> apply)
@@ -108,6 +139,8 @@ namespace ChartroomAtSea
                 string error = Store.Load(text);
                 if (error != null)
                     Log.LogError("Charts in this save could not be read (" + error + "). They are left untouched and new chart edits will not be saved.");
+                else
+                    DesktopSync.OnSaveLoaded();
             });
 
             internal static void SaveModDataPrefix() => Guard(() => Store.WriteTo(GameState.modData));
