@@ -18,7 +18,9 @@ namespace ChartroomAtSea.Tests
             Run("zooming keeps the point under the pointer", ZoomKeepsPoint);
             Run("dragging moves the map with the pointer", PanFollowsPointer);
             Run("clicking a location finds it", HitFindsLocation);
+            Run("artwork and freehand survive editing and reload", ArtRoundTrip);
             Run("undo and redo step through changes", UndoRedo);
+            Run("only the ten most recent edits can be undone", UndoHistoryLimit);
             Run("shift-clicking adds to and takes from the selection", ShiftSelection);
             Run("locked locations survive Delete and dragging", LockedStayPut);
             Run("a selection box picks the locations inside it", MarqueeSelects);
@@ -44,6 +46,13 @@ namespace ChartroomAtSea.Tests
             Run("every item kind can be found by clicking it", EveryKindHits);
             Run("long notes wrap quickly and every line fits", LongTextWraps);
             Run("the Map menu draws the game's islands where this game has them", MapIslands);
+            Run("Voyage Recorder log lines update track, discoveries, notes, fixes and dismissals", VoyageRecorderIntegration);
+            Run("comparison .voyage.json files parse, interpolate and survive save/reload", VoyageComparisonRoundTrip);
+            Run("Voyage menu holds all track toggles and fits on the sheet", VoyageMenuAndLayoutFit);
+            Run("image decoders handle BMP, GIF and WebP headers and pixels", ImageDecodingChecks);
+            Run("tool buttons use plain ink and Chart items search says Search...", ToolInkAndSearchChecks);
+            Run("pinned artwork stays on view across pan, moves in view space, and reloads", PinnedArtworkStaysOnView);
+            Run("undo does not erase live Voyage Recorder positions", UndoKeepsLiveVoyagePositions);
             Console.WriteLine(failures == 0 ? "All tests passed." : failures + " test(s) failed.");
             return failures == 0 ? 0 : 1;
         }
@@ -178,6 +187,96 @@ namespace ChartroomAtSea.Tests
             Check(chart.FeaturesIn(MapOf(chart), 600, 300, 800, 500).Count == 0, "a hidden location was boxed");
         }
 
+        private static void ArtRoundTrip()
+        {
+            var chart = ChartData.FromJson(SimpleJson.ParseObject(@"{""strokes"":[{""id"":""s"",""lon"":15,""lat"":36,""points"":[0,0,2,1],""width"":4,""color"":""#2199af"",""opacity"":70,""baseZoom"":30}],""imageAssets"":[{""id"":""a"",""png"":""iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=""}],""artwork"":[{""id"":""p"",""lon"":10,""lat"":30,""assetId"":""a"",""name"":""Flag"",""style"":""ink"",""color"":""#112233"",""opacity"":60,""width"":120,""rotation"":45,""baseZoom"":30,""fixed"":true,""locked"":true}]}"));
+            var map = MapOf(chart);
+            Check(chart.Hits(map, map.CenterX + 30, map.CenterY + 15).Contains("s"), "missed the stroke between samples");
+            chart.Select("s", false);
+            chart.Record();
+            chart.MoveSelected(30, 0);
+            Check(chart.Item("s").Lon == 16 && chart.Undo() && chart.Item("s").Lon == 15, "stroke move undo");
+            chart.Select("p", false);
+            chart.DeleteSelected();
+            Check(chart.Item("p") != null, "locked image was deleted");
+            chart.SetLocked(false);
+            chart.DeleteSelected();
+            Check(chart.ToJson().Arr("imageAssets").Count == 0 && chart.Undo(), "orphaned artwork");
+            var sample = (ChartArt)chart.Item("s");
+            var ui = new ChartUiState { ItemsFilter = "drawings", OpenMenu = "View" };
+            Check(SheetLayout.ChartItems(chart, ui).Single().Key == "s", "drawings filter");
+            ui.ItemsFilter = "artwork";
+            Check(SheetLayout.ChartItems(chart, ui).Single().Key == "p", "artwork filter");
+            foreach (string layer in new[] { "artwork", "drawings" })
+            {
+                var toggle = SheetLayout.Build(chart, ui).Single(e => e.Action == "layer:" + layer);
+                Check(toggle.On && SheetLayout.Hit(SheetLayout.Build(chart, ui), toggle.Rect.CenterX, toggle.Rect.CenterY)?.Action == toggle.Action, "View toggle unavailable");
+            }
+            Check(ui.Pen.Color == "#337bc7", "default ink should be readable on light and dark charts");
+            Check(ui.Pen.Style == "fountain", "new drawing should use fountain pen");
+            var picker = new ChartUiState { Tool = "draw" };
+            foreach (var brush in Brush.All)
+            {
+                picker.BrushGroup = brush.Group;
+                bool available = false;
+                for (int scroll = 0; scroll < 800 && !available; scroll += 52)
+                {
+                    picker.InspectorScroll = scroll;
+                    var rows = SheetLayout.Build(chart, picker);
+                    var row = rows.FirstOrDefault(e => e.Action == "brush:" + brush.Id);
+                    available = row != null && row.SampleBrush == brush &&
+                        SheetLayout.Hit(rows, row.Rect.CenterX, row.Rect.CenterY)?.Action == row.Action &&
+                        rows.Any(e => e.Action == "favourite:" + brush.Id);
+                }
+                Check(available, "unreachable brush " + brush.Id);
+            }
+            picker.Favourites.Add("charcoal");
+            picker.BrushGroup = "Favourites";
+            picker.InspectorScroll = 10000;
+            Check(SheetLayout.Build(chart, picker).Single(e => e.Action == "favourite:charcoal").On, "missing favourite");
+            picker.Eraser = true;
+            Check(SheetLayout.Build(chart, picker).Any(e => e.Action == "field:art-reach"), "no eraser adjustment");
+            var line = new ChartArt { Width = 2, BaseZoom = 100, Points = new double[] { 0, 0, 1, 0 } };
+            Check(!line.Hit(.5, .2, 100, 5) && line.Hit(.5, .2, 100, 20), "eraser reach ignored");
+            var controls = SheetLayout.Build(chart, new ChartUiState { Tool = "draw" });
+            Check(controls.Single(e => e.Sample != null && e.SampleBrush == null).Rect.Top < controls.Single(e => e.Action == "opacity").Rect.Y, "brush above opacity");
+            foreach (var style in "fine fountain calligraphy dry-ink mechanical sketch graphite charcoal round flat bristle highlighter stipple sponge splatter rake".Split(' '))
+            {
+                sample.Style = style;
+                var restored = ChartData.FromJson(SimpleJson.ParseObject(SimpleJson.Stringify(chart.ToJson())));
+                Check(((ChartArt)restored.Item("s")).Style == style, "lost brush " + style);
+            }
+            sample.Style = "highlighter";
+            sample.Points = new double[] { 0, 0 };
+            var dot = (ChartArt)ChartData.FromJson(SimpleJson.ParseObject(SimpleJson.Stringify(chart.ToJson()))).Item("s");
+            Check(dot != null && dot.Style == "highlighter" && dot.Hit(dot.Lon, dot.Lat, 50), "click mark lost");
+            sample.Style = "graphite";
+            sample.Points = new double[] { 0, 0, 0.1, 0.2 };
+            string text = SimpleJson.Stringify(chart.ToJson());
+            Check(text.Contains("[0,0,0.1,0.2]"), "simple pen offsets expanded in the save");
+            var saved = SimpleJson.ParseObject(text);
+            var again = ChartData.FromJson(saved);
+            var stroke = (ChartArt)again.Item("s");
+            Check(stroke.Style == "graphite", "lost graphite on reload");
+            Check(stroke.Points.Count == 4 && stroke.Color == "#2199af" && stroke.Opacity == 70, "saved stroke geometry or colour lost");
+            var art = (ChartArt)again.Item("p");
+            Check(art.Hit(art.Lon, art.Lat, 50) && art.Span(30) == art.Span(100), "fixed image scaled");
+            art.Transform(120 * ChartData.SheetPerScreen, 0, 30, true);
+            Check(art.Rotation == 90 && art.Handle(art.Span(30)/2 + ChartArt.Knob, 0, 30) == 2, "rotation handle missed");
+            double corner = art.Span(30)/2;
+            Check(art.Handle(corner, corner, 30) == 1, "corner handle missed");
+            art.Transform(corner*2, corner*2, 30, false);
+            Check(art.Width == 240, "resize did not preserve aspect scale");
+            again.Place((ChartArt)art.Clone());
+            Check(again.ToJson().Arr("imageAssets").Count == 1, "duplicate embedded PNG");
+            var bytes = Convert.FromBase64String(art.Asset.Png);
+            Check(ArtAsset.CanImport(bytes), "small image rejected");
+            bytes[17] = 1;
+            Check(!ArtAsset.CanImport(bytes) && ArtAsset.Read("bad", Convert.ToBase64String(bytes)) == null, "oversized image accepted");
+            var image = saved.Arr("artwork")[0] as Dictionary<string, object>;
+            Check(image.Str("style") == "ink" && image.Bool("fixed") == true && image.Bool("locked") != true && saved.Arr("imageAssets").Count == 1, "image lost");
+        }
+
         private static void UndoRedo()
         {
             var chart = new ChartData();
@@ -192,6 +291,16 @@ namespace ChartroomAtSea.Tests
             Check(!chart.CanRedo, "a new change left a stale redo");
             while (chart.Undo()) { }
             Check(chart.Features.Count == 0 && chart.Selection.Count == 0, "undoing everything left items or a stale selection");
+        }
+
+        private static void UndoHistoryLimit()
+        {
+            var chart = new ChartData();
+            for (int i = 0; i < 11; i++) chart.AddLocation(i, 30);
+            for (int i = 0; i < 10; i++) Check(chart.Undo(), "lost a recent edit");
+            Check(!chart.CanUndo && !chart.Undo() && chart.Features.Count == 1, "the oldest edit should remain on the chart");
+            for (int i = 0; i < 10; i++) Check(chart.Redo(), "lost a redo step");
+            Check(!chart.CanRedo && chart.Features.Count == 11, "redo did not restore the chart");
         }
 
         private static void ShiftSelection()
@@ -693,6 +802,222 @@ namespace ChartroomAtSea.Tests
             foreach (var item in items) Check(hits.Contains(item.Id), chart.KindOf(item) + " not found under the pointer");
             foreach (var item in items) chart.Layers[item is ChartFeature ? "encounters" : item is ChartWind ? "winds" : item is ChartNote ? "notes" : item is ChartDr ? "deadReckoning" : "routes"] = false;
             Check(chart.Hits(map, map.CenterX, map.CenterY).Count == 0, "hidden items were still clicked");
+        }
+
+        private static void VoyageRecorderIntegration()
+        {
+            var chart = new ChartData { FollowLive = true };
+            // Pre-existing rough area that should be resolved when Gold Rock City port is reached.
+            chart.AddFeature(new ChartFeature { Name = "Gold Rock City", RangeNm = 50 }, -2.5, 30.2);
+
+            string log = string.Join("\n", new[]
+            {
+                "{\"type\":\"header\",\"format\":\"voyage-recorder\",\"version\":1,\"mod\":\"0.4.7\",\"slot\":1}",
+                "{\"type\":\"session\",\"day\":12,\"hour\":7.0,\"game\":\"abc123\",\"world\":{\"kind\":\"vanilla\"},\"keys\":{\"record\":\"J\",\"location\":\"V\",\"marker\":\"V + LeftShift\"}}",
+                "{\"type\":\"position\",\"day\":12,\"hour\":7.25,\"lat\":30.1,\"lon\":-2.6,\"boat\":\"medi medium\",\"course\":45,\"knots\":6.2,\"windFrom\":180,\"windKnots\":10.5}",
+                "{\"type\":\"position\",\"day\":12,\"hour\":7.5,\"lat\":30.15,\"lon\":-2.55,\"event\":\"mark\",\"id\":\"deadbeef1111\"}",
+                "{\"type\":\"position\",\"day\":12,\"hour\":7.75,\"lat\":30.2,\"lon\":-2.5,\"event\":\"mark\",\"id\":\"deadbeef2222\"}",
+                "{\"type\":\"undo\",\"id\":\"deadbeef1111\"}",
+                "{\"type\":\"port\",\"day\":12,\"hour\":8.0,\"port\":\"Gold Rock City\",\"island\":1,\"lat\":30.2,\"lon\":-2.5,\"offsetLat\":0,\"offsetLon\":0}",
+                "{\"type\":\"mission\",\"day\":12,\"hour\":8.5,\"origin\":\"Gold Rock City\",\"originIsland\":1,\"originLat\":30.2,\"originLon\":-2.5,\"destination\":\"Fort Aestrin\",\"destinationIsland\":15,\"heading\":22.5,\"points\":16,\"miles\":214}",
+                "{\"type\":\"note\",\"id\":\"note9999aaaa\",\"day\":12,\"hour\":9.0,\"lat\":30.25,\"lon\":-2.45,\"text\":\"Trade wind shifted\"}",
+                "{\"type\":\"fix\",\"day\":12,\"hour\":10.0,\"source\":\"virtualcrew\",\"navigator\":\"Sam\",\"tool\":\"quadrant\",\"lat\":30.5,\"error\":0.75}",
+                "{\"type\":\"fix\",\"day\":12,\"hour\":10.5,\"source\":\"virtualcrew\",\"navigator\":\"Sam\",\"tool\":\"chronocompass\",\"lat\":30.75,\"lon\":-2.25,\"error\":0.5}"
+            });
+
+            var carry = new VoyageCarry();
+            var parsed = ChartVoyage.ReadVoyageRecorder(log, carry, latestGame: true);
+            Check(ChartVoyage.ApplyToChart(chart, parsed, firstRun: true), "first batch did not apply");
+            Check(chart.Track.Count == 2, "undone mark was not dropped (" + chart.Track.Count + ")");
+            Check(chart.Track[0].NewSession && chart.Track[1].MarkId == "deadbeef2222", "track metadata wrong");
+            Check(chart.Visits.Count == 1 && chart.Visits[0].Port == "Gold Rock City", "port visit missing");
+            Check(chart.Features.Count == 1 && !chart.Features[0].IsArea && chart.Features[0].Name == "Gold Rock City", "port did not resolve area and plot location");
+            Check(chart.Searches.Count == 1 && chart.Searches[0].Label == "Fort Aestrin", "mission search missing");
+            Check(chart.Notes.Count == 1 && chart.Notes[0].Text == "Trade wind shifted", "recorder note missing");
+            Check(chart.NavigatorFixes.Count == 2, "navigator fixes missing");
+            Check(chart.RecorderKeys != null && chart.RecorderKeys["record"] == "J", "recorder keys missing");
+
+            // Replaying the same log adds no duplicates.
+            var replay = ChartVoyage.ReadVoyageRecorder(log, new VoyageCarry(), latestGame: true);
+            ChartVoyage.ApplyToChart(chart, replay, firstRun: true);
+            Check(chart.Track.Count == 2 && chart.Notes.Count == 1 && chart.NavigatorFixes.Count == 2 && chart.Visits.Count == 1, "replay duplicated items");
+
+            // Deleting a recorder note and a navigator fix dismisses them so replay does not bring them back.
+            chart.Select(chart.Notes[0].Id, false);
+            chart.DeleteSelected();
+            chart.Select(chart.NavigatorFixes[0].Id, false);
+            chart.DeleteSelected();
+            Check(chart.DismissedNotes.Contains("note9999aaaa") && chart.DismissedFixes.Count == 1, "dismissals not recorded");
+            ChartVoyage.ApplyToChart(chart, ChartVoyage.ReadVoyageRecorder(log, new VoyageCarry(), latestGame: true), firstRun: true);
+            Check(chart.Notes.Count == 0 && chart.NavigatorFixes.Count == 1, "dismissed items came back on replay");
+
+            // New game in the same slot stops incremental following.
+            var nextGame = ChartVoyage.ReadVoyageRecorder("{\"type\":\"session\",\"day\":1,\"hour\":6,\"game\":\"newgame999\"}", carry, latestGame: false, stopAtNewGame: true);
+            Check(nextGame.StoppedAtNewGame, "new game did not stop following");
+        }
+
+        private static void VoyageComparisonRoundTrip()
+        {
+            var store = LoadedStore();
+            var chart = store.GetOrCreate(99);
+            chart.FollowLive = true;
+            chart.AddManualTrackPoint(10.5, 31.25);
+            string voyageJson = "{\"format\":\"sailwind-voyage\",\"version\":1,\"name\":\"Al'Ankh Run\",\"note\":\"Fast wind\",\"world\":{\"kind\":\"vanilla\"},\"game\":\"1122334455667788\",\"points\":[{\"t\":100,\"lat\":30.0,\"lon\":-2.0,\"knots\":5.0},{\"t\":102,\"lat\":31.0,\"lon\":-2.0,\"knots\":6.0}]}";
+            var cmp = chart.AddComparison(SimpleJson.ParseObject(voyageJson), "fallback");
+            Check(cmp.Name == "Al'Ankh Run" && cmp.Points.Count == 2, "comparison did not parse");
+            var mid = ChartVoyage.PositionAtElapsed(cmp.Points, cmp.Start, 1.0);
+            Check(mid.HasValue && Math.Abs(mid.Value.Lat - 30.5) < 1e-6 && Math.Abs(mid.Value.Lon - -2.0) < 1e-6, "elapsed position wrong");
+            var stats = ChartVoyage.SailedStats(cmp.Points);
+            Check(Math.Abs(stats.DistanceNm - ChartData.MilesPerDegree) < 0.01 && Math.Abs(stats.MovingHours - 2.0) < 1e-6, "sailed stats wrong");
+
+            var modData = new Dictionary<string, string>();
+            store.WriteTo(modData);
+            var reloaded = LoadedStore(modData[ChartStore.Key]).Get(99);
+            Check(reloaded.FollowLive && reloaded.Track.Count == 1 && reloaded.Comparisons.Count == 1, "voyage data lost on reload");
+            Check(reloaded.Comparisons[0].Name == "Al'Ankh Run" && reloaded.Comparisons[0].Points.Count == 2, "comparison lost details on reload");
+        }
+
+        private static void VoyageMenuAndLayoutFit()
+        {
+            var chart = new ChartData { FollowLive = true };
+            chart.Layers["trackKey"] = true;
+            chart.Layers["keyOverlay"] = true;
+            var tp = chart.AddManualTrackPoint(10, 32);
+            chart.NavigatorFixes.Add(new ChartNavigatorFix { Id = ChartData.NewId("fix"), Tool = "quadrant", FixLat = 32.5, Lat = 32.5, Lon = double.NaN, Error = 0.5, T = 100, Day = "4", Time = "04:00" });
+            string voyageJson = "{\"format\":\"sailwind-voyage\",\"version\":1,\"name\":\"Test\",\"points\":[{\"t\":10,\"lat\":30,\"lon\":10},{\"t\":12,\"lat\":31,\"lon\":11}]}";
+            chart.AddComparison(SimpleJson.ParseObject(voyageJson), "Test");
+
+            // All Recorded track toggles live in Voyage, not View.
+            var viewUi = new ChartUiState { OpenMenu = "View" };
+            var viewActions = new HashSet<string>(SheetLayout.Build(chart, viewUi).Where(e => e.Overlay && e.Action != null).Select(e => e.Action));
+            Check(!viewActions.Contains("layer:track") && !viewActions.Contains("layer:navigatorFixes"), "track toggles leaked into View menu");
+
+            var voyageUi = new ChartUiState { OpenMenu = "Voyage" };
+            var voyageElements = SheetLayout.Build(chart, voyageUi);
+            var voyageActions = new HashSet<string>(voyageElements.Where(e => e.Overlay && e.Action != null).Select(e => e.Action));
+            foreach (var required in new[] { "voyage-follow", "layer:track", "layer:trackLines", "layer:trackVoyageRecorder", "layer:trackVoyageAutomaticLocations", "layer:trackVoyageManualLocations", "layer:trackWinds", "layer:navigatorFixes", "layer:trackKey", "layer:keyOverlay", "voyage-mark", "voyage-clear", "voyage-compare" })
+                Check(voyageActions.Contains(required), "Voyage menu missing " + required);
+            foreach (var e in voyageElements)
+                Check(e.Rect.X >= 0 && e.Rect.Right <= SheetLayout.Width && e.Rect.Y >= 0 && e.Rect.Top <= SheetLayout.Height, "Voyage menu element outside sheet");
+
+            // Compare overlay, TrackInspector and FixInspector fit on the sheet.
+            var compareUi = new ChartUiState { CompareOpen = true, CompareAlign = true, VoyageFiles = new[] { "run.voyage.json" } };
+            foreach (var e in SheetLayout.Build(chart, compareUi))
+                Check(e.Rect.X >= 0 && e.Rect.Right <= SheetLayout.Width && e.Rect.Y >= 0 && e.Rect.Top <= SheetLayout.Height, "Compare overlay element outside sheet");
+
+            chart.Select(tp.Id, false);
+            foreach (var e in SheetLayout.Build(chart, new ChartUiState()))
+                Check(e.Rect.X >= 0 && e.Rect.Right <= SheetLayout.Width && e.Rect.Y >= 0 && e.Rect.Top <= SheetLayout.Height, "Track inspector element outside sheet");
+
+            chart.Select(chart.NavigatorFixes[0].Id, false);
+            foreach (var e in SheetLayout.Build(chart, new ChartUiState()))
+                Check(e.Rect.X >= 0 && e.Rect.Right <= SheetLayout.Width && e.Rect.Y >= 0 && e.Rect.Top <= SheetLayout.Height, "Fix inspector element outside sheet");
+        }
+
+        private static void ImageDecodingChecks()
+        {
+            // 1x1 24-bit red BMP
+            var bmp = new byte[58];
+            bmp[0] = (byte)'B'; bmp[1] = (byte)'M';
+            bmp[2] = 58; bmp[10] = 54; bmp[14] = 40;
+            bmp[18] = 1; bmp[22] = 1; bmp[26] = 1; bmp[28] = 24;
+            bmp[54] = 0; bmp[55] = 0; bmp[56] = 255; // BGR = (0,0,255) -> red
+            Check(ArtAsset.CanImport(bmp), "BMP header rejected");
+            Check(ImageDecoder.TryDecodeBmp(bmp, out var bmpRgba, out int bw, out int bh) && bw == 1 && bh == 1, "BMP decode failed");
+            Check(bmpRgba[0] == 255 && bmpRgba[1] == 0 && bmpRgba[2] == 0 && bmpRgba[3] == 255, "BMP pixel mismatch");
+
+            // 1x1 transparent GIF89a
+            var gif = Convert.FromBase64String("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7");
+            Check(ArtAsset.CanImport(gif), "GIF header rejected");
+            Check(ImageDecoder.TryDecodeGif(gif, out var gifRgba, out int gw, out int gh) && gw == 1 && gh == 1, "GIF decode failed");
+            Check(gifRgba[3] == 0, "GIF transparency lost");
+
+            // Oversized GIF rejected before decode
+            var hugeGif = (byte[])gif.Clone();
+            hugeGif[6] = 0x28; hugeGif[7] = 0x23; // 9000 px wide
+            Check(!ArtAsset.CanImport(hugeGif), "oversized GIF header accepted");
+
+            // 1x1 lossless VP8L WebP
+            var webp = Convert.FromBase64String("UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=");
+            Check(ArtAsset.CanImport(webp), "WebP VP8L header rejected");
+            if (OperatingSystem.IsWindows())
+            {
+                Check(ImageDecoder.TryDecodeRgba(webp, out var webpRgba, out int ww, out int wh) && ww == 1 && wh == 1 && webpRgba.Length == 4, "Windows WIC WebP decode failed");
+            }
+
+            // Folder parsing
+            var parsed = ImageDecoder.ParseFolders("  \"C:\\Art\" | D:\\More | C:\\Art ");
+            Check(parsed.Count == 2 && parsed[0] == "C:\\Art" && parsed[1] == "D:\\More", "folder parsing failed");
+        }
+
+        private static void ToolInkAndSearchChecks()
+        {
+            var chart = new ChartData();
+            var ui = new ChartUiState { Tool = "art" };
+            var elements = SheetLayout.Build(chart, ui);
+            foreach (var e in elements)
+                if (e.Action != null && e.Action.StartsWith("tool:", StringComparison.Ordinal))
+                    Check(e.Ink == Ink.Text, "tool button " + e.Action + " used non-Text ink " + e.Ink);
+            var search = elements.First(e => e.Action == "field:items-search");
+            Check(search.Placeholder == "Search...", "Chart items search placeholder was '" + search.Placeholder + "'");
+
+            // Capital city names beat nearby regular islands even when the regular island is listed first.
+            var labels = new List<SheetLayout.Label>
+            {
+                new SheetLayout.Label { Id = "sunspire", Name = true, Faint = false, Rank = 2, Box = new SheetRect(100, 100, 120, 34) },
+                new SheetLayout.Label { Id = "fort-aestrin", Name = true, Faint = false, Rank = 0, Box = new SheetRect(110, 100, 140, 34) }
+            };
+            var kept = SheetLayout.VisibleLabels(labels);
+            Check(kept.Contains("fort-aestrin") && !kept.Contains("sunspire"), "capital city name was blocked by regular island");
+        }
+
+        private static void PinnedArtworkStaysOnView()
+        {
+            const string png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+            var chart = new ChartData();
+            var map = MapOf(chart);
+            var asset = ArtAsset.Read("a", png);
+            var art = new ChartArt { Asset = asset, Name = "Rose", Width = 100, Fixed = true, ScreenX = 0.85, ScreenY = 0.9 };
+            chart.Place(art);
+
+            art.SheetCenter(chart, map, out double x0, out double y0);
+            chart.Pan(400, -300);
+            art.SheetCenter(chart, map, out double x1, out double y1);
+            Check(Math.Abs(x1 - x0) < 1e-6 && Math.Abs(y1 - y0) < 1e-6, "pinned artwork drifted when panning");
+            Check(chart.Hits(map, x1, y1).Contains(art.Id), "pinned artwork could not be clicked after panning");
+
+            chart.MoveSelected(map, -map.W * 0.1, map.H * 0.05);
+            Check(Math.Abs(art.ScreenX - 0.75) < 1e-6 && Math.Abs(art.ScreenY - 0.85) < 1e-6, "dragging pinned artwork did not update screen position");
+
+            var loc = chart.AddLocation(10, 20);
+            chart.Fit(map);
+            Check(Math.Abs(chart.ViewLon - 10) < 1e-3 && Math.Abs(chart.ViewLat - 20) < 1e-3, "Fit was pulled away by pinned artwork");
+
+            var reloaded = ChartData.FromJson(chart.ToJson());
+            var restored = reloaded.Art.First(a => !a.IsStroke);
+            Check(restored.Fixed && Math.Abs(restored.ScreenX - 0.75) < 1e-5 && Math.Abs(restored.ScreenY - 0.85) < 1e-5, "pinned artwork coordinates did not survive reload");
+        }
+
+        private static void UndoKeepsLiveVoyagePositions()
+        {
+            var chart = new ChartData();
+            chart.AddManualTrackPoint(10, 20);
+            Check(chart.Track.Count == 1, "expected 1 manual track position");
+
+            var carry = new VoyageCarry();
+            var live1 = ChartVoyage.ReadVoyageRecorder("{\"type\":\"position\",\"day\":12,\"hour\":7.25,\"lat\":20.5,\"lon\":10.5}", carry, latestGame: false);
+            ChartVoyage.ApplyToChart(chart, live1, firstRun: false);
+            Check(chart.Track.Count == 2, "expected 2 positions after first live update");
+
+            Check(chart.Undo(), "undo returned false");
+            Check(chart.Track.Count == 1 && chart.Track[0].Source != "manual", "undo erased live Voyage Recorder position (count=" + chart.Track.Count + ")");
+
+            var live2 = ChartVoyage.ReadVoyageRecorder("{\"type\":\"position\",\"day\":12,\"hour\":7.5,\"lat\":21.0,\"lon\":11.0}", carry, latestGame: false);
+            ChartVoyage.ApplyToChart(chart, live2, firstRun: false);
+            Check(chart.Track.Count == 2, "expected 2 live positions after second live update (count=" + chart.Track.Count + ")");
+
+            Check(chart.Redo(), "redo returned false");
+            Check(chart.Track.Count == 3, "expected 3 positions after redo (count=" + chart.Track.Count + ")");
         }
     }
 }

@@ -11,7 +11,7 @@ namespace ChartroomAtSea
     {
         public const string Guid = "com.skeptic043.sailwind.chartroomatsea";
         public const string Name = "Chartroom at Sea";
-        public const string Version = "0.2.5";
+        public const string Version = "0.3.6";
 
         internal static ManualLogSource Log;
         // Sailwind plays one game per launch (quitting exits the game). A new game starts with no charts; loading
@@ -22,10 +22,17 @@ namespace ChartroomAtSea
         internal static ConfigEntry<KeyboardShortcut> ChartKey;
         /// <summary>The chart tool right click uses, whichever tool is picked for left click.</summary>
         internal static ConfigEntry<string> RightClickTool;
+        internal static ConfigEntry<int> SearchPoints;
+        internal static ConfigEntry<string> FavouriteBrushes;
+        internal static ConfigEntry<string> PictureFolders;
         /// <summary>Shows the Map menu, whose layers reveal where things really are. Off by default.</summary>
         internal static ConfigEntry<bool> MapMenu;
         /// <summary>The ink for selected items and switched-on options, as a hex colour.</summary>
         internal static ConfigEntry<UnityEngine.Color> HighlightColor;
+        internal static ConfigEntry<UnityEngine.Color> TrackDayColor;
+        internal static ConfigEntry<UnityEngine.Color> TrackNightColor;
+        internal static ConfigEntry<UnityEngine.Color> TrackWindColor;
+        internal static ConfigEntry<UnityEngine.Color> NavigatorFixColor;
 
         private void Awake()
         {
@@ -35,17 +42,22 @@ namespace ChartroomAtSea
             RightClickTool = Config.Bind("Controls", "Right click tool", "Measure",
                 new ConfigDescription("The chart tool right click uses while the chart is open. Middle click always moves the chart.",
                     new AcceptableValueList<string>("Measure", "Add location", "Select & pan", "Add note", "Encounter", "Plot route", "Rough area", "Search area", "Add wind")));
+            FavouriteBrushes = Config.Bind("Tools", "Favourite brushes", "",
+                "Brushes pinned in Draw. Use the favourite buttons on the parchment to change this list.");
+            SearchPoints = Config.Bind("Tools", "Compass points", 16,
+                new ConfigDescription("Number of compass points Search area snaps to.", new AcceptableValueList<int>(8, 16, 32)));
+            PictureFolders = Config.Bind("Artwork", "Picture folders", "",
+                "Folders to choose artwork from, separated by |. Subfolders are included. PNG, JPEG, GIF and BMP are supported everywhere; WebP is supported on Windows. Example: D:\\Art | E:\\Sailwind\\Charts");
             MapMenu = Config.Bind("Chart", "Enable map menu", false,
                 "Adds the Map menu to the chart which shows options to display real map locations");
-            HighlightColor = Config.Bind("Chart", "Highlight color", ChartRenderer.DefaultHighlight, "Changes highlight color"); // a colour picker in Configuration Manager, saved as hex
-            ChartRenderer.Highlight = HighlightColor.Value;
-            HighlightColor.SettingChanged += (_, __) =>
-            {
-                ChartRenderer.Highlight = HighlightColor.Value;
-                foreach (var parchment in UnityEngine.Object.FindObjectsOfType<ChartParchment>()) parchment.Redraw();
-            };
+            HighlightColor = BindColor("Chart", "Highlight color", ChartRenderer.DefaultHighlight, "Changes highlight color", c => ChartRenderer.Highlight = c);
+            TrackDayColor = BindColor("Chart", "Track day color", ChartRenderer.DefaultTrackDay, "Color of Voyage Recorder track lines, day dots, and latest position.", c => ChartRenderer.TrackDayColor = c);
+            TrackNightColor = BindColor("Chart", "Track night color", ChartRenderer.DefaultTrackNight, "Color of Voyage Recorder night position rings.", c => ChartRenderer.TrackNightColor = c);
+            TrackWindColor = BindColor("Chart", "Track wind color", ChartRenderer.DefaultTrackWind, "Color of Voyage Recorder wind arrows.", c => ChartRenderer.TrackWindColor = c);
+            NavigatorFixColor = BindColor("Chart", "Navigator fix color", ChartRenderer.DefaultNavigatorFix, "Color of Voyage Recorder navigator fixes.", c => ChartRenderer.NavigatorFixColor = c);
             GameWorld.Install();
             ChartShops.Install();
+            VoyageFollower.Install(gameObject);
             ChartMap.Enabled = MapMenu.Value;
             MapMenu.SettingChanged += (_, __) =>
             {
@@ -58,7 +70,18 @@ namespace ChartroomAtSea
             Patch(harmony, typeof(SaveLoadManager), "SaveModData", nameof(Patches.SaveModDataPrefix), prefix: true);
             Patch(harmony, typeof(StartMenu), "LateUpdate", nameof(Patches.StartMenuLateUpdatePrefix), prefix: true);
             Patch(harmony, typeof(InventoryHotkeys), "Update", nameof(Patches.InventoryHotkeysPrefix), prefix: true);
-            DesktopLinkProbe.Start();
+        }
+
+        private ConfigEntry<UnityEngine.Color> BindColor(string section, string key, UnityEngine.Color fallback, string description, Action<UnityEngine.Color> apply)
+        {
+            var entry = Config.Bind(section, key, fallback, description);
+            apply(entry.Value);
+            entry.SettingChanged += (_, __) =>
+            {
+                apply(entry.Value);
+                foreach (var parchment in UnityEngine.Object.FindObjectsOfType<ChartParchment>()) parchment.Redraw();
+            };
+            return entry;
         }
 
         private static void Patch(Harmony harmony, Type type, string method, string patch, bool prefix)

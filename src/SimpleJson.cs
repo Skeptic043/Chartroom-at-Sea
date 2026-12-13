@@ -221,6 +221,20 @@ namespace ChartroomAtSea
                 sb.Append('}');
                 return;
             }
+            // Stroke offsets arrive as typed lists. Avoid boxing every sample or expanding
+            // short decimals such as 0.1 to 17 digits. Keep ordinary chart numbers unchanged.
+            if (value is IList<double> numbers)
+            {
+                sb.Append('[');
+                for (int i = 0; i < numbers.Count; i++)
+                {
+                    if (i != 0) sb.Append(',');
+                    double n = numbers[i];
+                    sb.Append(double.IsNaN(n) || double.IsInfinity(n) ? "null" : n.ToString("R", Invariant));
+                }
+                sb.Append(']');
+                return;
+            }
             if (value is System.Collections.IEnumerable list)
             {
                 sb.Append('[');

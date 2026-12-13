@@ -4,7 +4,7 @@
     <TargetFramework>netstandard2.0</TargetFramework>
     <AssemblyName>ChartroomAtSea</AssemblyName>
     <RootNamespace>ChartroomAtSea</RootNamespace>
-    <Version>0.2.5</Version>
+    <Version>0.3.6</Version>
     <Product>Chartroom at Sea</Product>
     <Description>Desktop Chartroom on a parchment in Sailwind.</Description>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
@@ -25,6 +25,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="..\assets\brushes\*.png" LogicalName="brush/%(Filename)%(Extension)" />
     <Reference Include="mscorlib">
       <HintPath>$(SailwindManaged)\mscorlib.dll</HintPath>
       <Private>false</Private>
@@ -63,6 +64,10 @@
     </Reference>
     <Reference Include="UnityEngine">
       <HintPath>$(SailwindManaged)\UnityEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.ImageConversionModule">
+      <HintPath>$(SailwindManaged)\UnityEngine.ImageConversionModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.CoreModule">

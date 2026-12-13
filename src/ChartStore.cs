@@ -18,6 +18,7 @@ namespace ChartroomAtSea
         public bool Writable { get; private set; } = true;
 
         public int Count => charts.Count;
+        public IEnumerable<ChartData> All => charts.Values;
 
         /// <summary>Reads the saved text. Null means the save has no charts yet. Returns an error, or null.</summary>
         public string Load(string text)

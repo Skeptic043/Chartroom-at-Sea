@@ -1,8 +1,10 @@
+![Chartroom at Sea icon](https://raw.githubusercontent.com/Skeptic043/Chartroom-at-Sea/main/icon.png)
+
 # Chartroom at Sea
 
 Chartroom at Sea adds a fully functioning chart in Sailwind that is fully compatible with [Sailwind Chartroom](https://github.com/Skeptic043/sailwind-chartroom) and [Voyage Recorder](https://github.com/Skeptic043/sailwind-voyage-recorder).
 
-![A sea chart in use, with locations, a route, notes, an encounter, a measure line, a rough area, a search area and wind](https://raw.githubusercontent.com/Skeptic043/Chartroom-at-Sea/main/assets/chart.webp)
+![A sea chart in use](https://raw.githubusercontent.com/Skeptic043/Chartroom-at-Sea/main/assets/chart.webp)
 
 ## Install
 
@@ -28,6 +30,10 @@ The charts are sold at the navigation vendors in the 3 capital cities.
 
 The chart is laid out with chart tools and the selected item's details on the left, chart items on the right, and other menus along the top. Double-click can be used to add a location, and various tools can be rebound to RMB in the config. Holding `Shift` and dragging allows you to select several items at once. Multiple items stacked on top of each other can be selected by clicking the same spot to cycle through them. Each chart saves independently, allowing multiple charts to be kept. 
 
+## Voyage Recorder
+
+Open the `Voyage` menu and turn on `Follow live (Voyage Recorder)` to chart live positions from [Voyage Recorder](https://github.com/Skeptic043/sailwind-voyage-recorder). `.voyage.json` files can be dropped into `BepInEx/config/ChartroomAtSea/Voyages` to compare past voyages. 
+
 ## Configuration
 
 Settings are in `BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg` after the first launch, or in game with [BepInEx Configuration Manager](https://github.com/BepInEx/BepInEx.ConfigurationManager).
@@ -36,8 +42,15 @@ Settings are in `BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg` afte
 | --- | --- | --- |
 | `Chart key` | `E` | Button used to sit at the chart |
 | `Right click tool` | `Measure` | The chart tool right click uses: `Measure`, `Add location`, `Select & pan`, `Add note`, `Encounter`, `Plot route`, `Rough area`, `Search area` or `Add wind` |
+| `Compass points` | `16` | Under `Tools`, choose 8, 16 or 32 directions for `Search area` to snap to |
+| `Favourite brushes` | Empty | Under `Tools`, stores the brushes you pin in `Draw` |
+| `Picture folders` | Empty | Under `Artwork`, folders to choose pictures from separated by `\|` (subfolders included; PNG, JPEG, GIF, BMP everywhere; WebP on Windows only) |
 | `Enable map menu` | Off | Adds the `Map` menu, which allows access to auto-detected vanilla, [Scrambled Seas](https://github.com/NANDbrew/scrambled-seas), and [Terra Incognita](https://github.com/FluffyJesus/Terra_Incognita) |
 | `Highlight color` | Dark red | The colour of selected items on the chart |
+| `Track day color` | Deep navy | The colour of Voyage Recorder track lines, day dots and latest position |
+| `Track night color` | Slate blue | The colour of Voyage Recorder night position rings |
+| `Track wind color` | Forest green | The colour of Voyage Recorder wind arrows |
+| `Navigator fix color` | Purple | The colour of Voyage Recorder navigator fixes |
 
 ## Compatibility
 
@@ -46,7 +59,7 @@ No known incompatibilities.
 ## Credits
 
 - Island outlines and large amounts of inspiration come from the [Sailwind Web Map](https://github.com/MoffKalast/Sailwind-Map) by MoffKalast and Sycosys/Fizzygig, used under the MIT License. See [THIRD-PARTY-NOTICES.md](https://github.com/Skeptic043/Chartroom-at-Sea/blob/main/THIRD-PARTY-NOTICES.md).
-- Fluffy provided the 42 island maps from [Terra Incognita](https://github.com/FluffyJesus/Terra_Incognita) for Chartroom's placeable outlines.
+- FluffyJesus provided the 42 island maps from [Terra Incognita](https://github.com/FluffyJesus/Terra_Incognita) for Chartroom's placeable outlines.
 - The Bottleneck Isle outline is traced from [Better Ports](https://github.com/winterspices/BetterPorts) by winterspices.
 - The Huelva outline is traced from [Age of Exploration](https://thunderstore.io/c/sailwind/p/WinterSpicesEnterprises/AgeOfExploration/) by winterspices.
 - Boat markers include boats from [Age of Exploration](https://thunderstore.io/c/sailwind/p/WinterSpicesEnterprises/AgeOfExploration/) and [HMS Leopard](https://github.com/winterspices/HMSLeopard) by winterspices, [Dinghies](https://thunderstore.io/c/sailwind/p/Pr0SkyNesis/Dinghies/) and [Paraw](https://github.com/alesparise/FFLParaw-Sailwind-Mod) by Pr0SkyNesis/alesparise, Old Chronian by Aquilartz, Happy Bay Boat by jazzpirat, and Shattered Seas by [TheOriginOfAllEvil](https://github.com/TheOriginOfAllEvil).

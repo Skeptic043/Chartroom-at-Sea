@@ -2,6 +2,10 @@
 
 Chartroom at Sea draws island outlines from desktop Sailwind Chartroom's island library. The notices below cover that material.
 
+## Brush textures
+
+Dry ink, Charcoal, Dry bristle, Stippling, Sponge and Splatter use the original bristles_compact_mini, chalk, bristle, bristles_circle_medium, chalk_sparse and splat_dots PNG tips from [David Revoy's Deevad 25.01 bundle](https://www.davidrevoy.com/), released under CC0. Chartroom handles spacing, rotation and opacity.
+
 ## Sailwind Web Map
 
 Chartroom's island outlines come from the Sailwind Web Map by MoffKalast and

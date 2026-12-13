@@ -31,6 +31,12 @@ dotnet run --project tests -c Release
 
 The checks cover saving and reloading charts, rolling back to an older save, the chart's pan and zoom, the side panel's layout and buttons, and filling every island outline. Any failure makes the command fail.
 
+## Drawing and artwork
+
+The project embeds the six `assets/brushes/deevad-*.png` tips in the plugin DLL. Keep the filenames intact. No separate brush folder is needed at installation. `src/Brush.cs` defines the brush IDs used in chart files. A stroke with a single coordinate pair is a dot.
+
+The offline tests cover brush selection, hit testing and saved chart data. Check the texture atlas, colour, transparency and stroke previews in Sailwind.
+
 ## Island library
 
 `src/IslandCatalog.generated.cs` is generated from desktop Chartroom's island library, so both apps offer the same islands. After Chartroom's islands change, regenerate it from a sibling `sailwind-chartroom` checkout (or pass its path):

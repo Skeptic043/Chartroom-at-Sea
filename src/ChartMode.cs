@@ -10,7 +10,7 @@ namespace ChartroomAtSea
     /// The chart key or Escape puts it down again. The camera never moves while open: panning and zooming happen
     /// on the paper, so the menus and panels always stay in view.
     /// </summary>
-    internal sealed class ChartMode : MonoBehaviour
+    internal sealed partial class ChartMode : MonoBehaviour
     {
         public static ChartParchment Current { get; private set; }
         /// <summary>The open chart's menus, tool, text boxes and island library.</summary>
@@ -39,7 +39,8 @@ namespace ChartroomAtSea
         private float openedAt;
         private static int closedFrame = -1;
 
-        private enum Drag { None, Pan, Move, Marquee, Measure, Area, Search, Wind, Resize }
+        private enum Drag { None, Pan, Move, Marquee, Measure, Area, Search, Wind, Resize, Draw, ArtSize, ArtRotate, Opacity }
+        private SheetRect opacityTrack;
         private Drag drag;
         /// <summary>Where a press landed after snapping, and the mark or waypoint it snapped to.</summary>
         private GeoPoint pressPoint;
@@ -56,6 +57,7 @@ namespace ChartroomAtSea
         private Vector2 cyclePoint;
         private int cycleIndex;
         private string fieldItemId;
+        private float flashUntil;
         private bool dirty;
 
         private bool Pressing => pressButton >= 0;
@@ -96,6 +98,8 @@ namespace ChartroomAtSea
             else if (Ui.OpenMenu != null) Ui.OpenMenu = null;
             else if (Ui.LibraryOpen) Ui.LibraryOpen = false;
             else if (Ui.BoatsOpen) Ui.BoatsOpen = false;
+            else if (Ui.CompareOpen) Ui.CompareOpen = false;
+            else if (Ui.MarkingTrack) Ui.MarkingTrack = false;
             else if (Ui.OpenNote != null) Ui.OpenNote = null;
             else if (Ui.Tool != "select") instance.SetTool("select");
             else { Close(); return true; }
@@ -107,6 +111,8 @@ namespace ChartroomAtSea
         {
             Current = parchment;
             Ui = new ChartUiState();
+            foreach (string id in Plugin.FavouriteBrushes.Value.Split(','))
+                if (Brush.Find(id) != null && !Ui.Favourites.Contains(id)) Ui.Favourites.Add(id);
             cam = nativeCam;
             camParent = cam.transform.parent;
             savedLocalPosition = cam.transform.localPosition;
@@ -165,6 +171,12 @@ namespace ChartroomAtSea
                 parchment.Chart?.Selection.Clear();
                 parchment.Redraw(); // without the menus and panels, now that nobody is sitting at it
             }
+            ChartRenderer.ReleaseArt();
+            ArtGallery.ClearCache();
+            Ui.Pending = Ui.Draft = null;
+            Ui.ArtPrev = Ui.ArtNext = null;
+            Ui.FlashAction = null;
+            Ui.HoverX = Ui.HoverY = null;
         }
 
         /// <summary>
@@ -256,6 +268,8 @@ namespace ChartroomAtSea
                 if (Ui.LibraryOpen && SheetLayout.LibraryList(chart).Contains(sheet.x, sheet.y)) Ui.LibraryScroll += rows;
                 else if (Ui.BoatsOpen && SheetLayout.BoatList(chart).Contains(sheet.x, sheet.y)) Ui.BoatScroll += rows;
                 else if (chart.RightOpen && SheetLayout.ItemsList.Contains(sheet.x, sheet.y)) Ui.ItemsScroll += rows;
+                else if (chart.LeftOpen && Ui.Tool == "art" && Ui.ArtFiles.Length > 1 && SheetLayout.InspectorArea(Ui).Contains(sheet.x, sheet.y))
+                    ArtGallery.Browse(Ui, scroll > 0 ? "prev" : "next");
                 else if (chart.LeftOpen && SheetLayout.InspectorArea(Ui).Contains(sheet.x, sheet.y)) Ui.InspectorScroll += rows * SheetLayout.Row;
                 else if (map.Contains(sheet.x, sheet.y) && !SheetLayout.OnInterface(elements, sheet.x, sheet.y))
                     chart.ZoomAt(map, System.Math.Pow(1.2, scroll), sheet.x, sheet.y);
@@ -271,6 +285,16 @@ namespace ChartroomAtSea
             if (Ui.Measuring && !Pressing && onSheet && map.Contains(sheet.x, sheet.y))
             {
                 chart.ToWorld(map, sheet.x, sheet.y, out Ui.MeasureEndLon, out Ui.MeasureEndLat);
+                dirty = true;
+            }
+            if (Ui.Tool == "art" && Ui.Pending != null && onSheet && map.Contains(sheet.x, sheet.y) && !SheetLayout.OnInterface(elements, sheet.x, sheet.y))
+            {
+                if (Ui.HoverX != sheet.x || Ui.HoverY != sheet.y) { Ui.HoverX = sheet.x; Ui.HoverY = sheet.y; dirty = true; }
+            }
+            else if (Ui.HoverX.HasValue) { Ui.HoverX = Ui.HoverY = null; dirty = true; }
+            if (Ui.FlashAction != null && Time.unscaledTime >= flashUntil)
+            {
+                Ui.FlashAction = null;
                 dirty = true;
             }
 
@@ -346,6 +370,12 @@ namespace ChartroomAtSea
         private void SetTool(string tool)
         {
             Ui.Tool = tool;
+            Ui.Draft = Ui.Pending = null;
+            Ui.ArtPrev = Ui.ArtNext = null;
+            Ui.HoverX = Ui.HoverY = null;
+            Ui.Eraser = false;
+            Ui.InspectorScroll = 0;
+            if (tool == "art") ArtGallery.Browse(Ui, "refresh");
             Ui.Measuring = false;
             Ui.AreaDraft = null;
             Ui.SearchDraft = null;
@@ -378,6 +408,7 @@ namespace ChartroomAtSea
         /// <summary>What a text box shows when it is not being typed in.</summary>
         private static string FieldValue(ChartData chart, string field, ChartItem item)
         {
+            if (field.StartsWith("art-")) return ArtValue(field, Ui.Tool == "draw" ? Ui.Pen : item as ChartArt);
             switch (field)
             {
                 case "search": return Ui.LibrarySearch;
@@ -440,6 +471,11 @@ namespace ChartroomAtSea
             var chart = Current ? Current.Chart : null;
             if (chart == null) return;
             string trimmed = text.Trim();
+            if (field.StartsWith("art-"))
+            {
+                EditArt(chart, Ui.Tool == "draw" ? Ui.Pen : chart.Item(fieldItemId) as ChartArt, field, trimmed);
+                return;
+            }
             switch (field)
             {
                 case "search": case "items-search": case "boat-search": return; // applied while typing
@@ -552,6 +588,15 @@ namespace ChartroomAtSea
                 Ui.OpenDropdown = null; // as with menus, a click outside a drop-down only closes it
                 return;
             }
+            if (button == 0 && hit?.Action == "opacity")
+            {
+                opacityTrack = hit.Rect;
+                drag = Drag.Opacity;
+                pressButton = button;
+                dragging = false;
+                pressOpens = null;
+                return;
+            }
             if (hit != null) { if (button == 0 && hit.Action != null) Act(chart, map, hit.Action); return; }
             if (SheetLayout.OnInterface(elements, at.x, at.y) || !map.Contains(at.x, at.y)) return;
 
@@ -564,10 +609,30 @@ namespace ChartroomAtSea
             pressTime = Time.unscaledTime;
             pressSheet = lastSheet = at;
             pressOpens = null;
+            if (button == 1 && Ui.Tool == "art" && Ui.Pending != null)
+            {
+                Ui.Pending = null;
+                Ui.HoverX = Ui.HoverY = null;
+                pressButton = -1;
+                return;
+            }
             string tool = button == 0 ? Ui.Tool : button == 1 ? RightClickTool() : "pan";
             // Any measure click finishes a measurement; middle-click panning in between keeps it, so its far end
             // can be off the map when it starts. Another tool drops it.
             if (Ui.Measuring && tool != "measure" && tool != "pan") Ui.Measuring = false;
+            if (button == 0 && Ui.MarkingTrack)
+            {
+                var markAt = chart.Snap(map, at.x, at.y, Ctrl, out _, out _);
+                chart.AddManualTrackPoint(markAt.Lon, markAt.Lat);
+                Ui.MarkingTrack = false;
+                pressButton = -1;
+                return;
+            }
+            if (tool == "draw" || tool == "art")
+            {
+                StartArt(chart, map, at, tool);
+                return;
+            }
             // Drawing clicks snap to charted marks and lines, as on desktop; Ctrl places freely.
             var target = tool == "pan" || tool == "select" ? default : chart.Snap(map, at.x, at.y, Ctrl, out pressAnchor, out _);
             pressPoint = target;
@@ -640,6 +705,12 @@ namespace ChartroomAtSea
             }
 
             // Select & pan. The edge of a selected rough area resizes it.
+            if (!Shift && chart.PrimaryItem is ChartArt image && !image.IsStroke && !image.Locked && chart.Shown(image))
+            {
+                image.SheetCenter(chart, map, out double cx, out double cy);
+                int handle = image.Handle(at.x-cx, at.y-cy, chart.Zoom);
+                if (handle != 0) { drag = handle == 1 ? Drag.ArtSize : Drag.ArtRotate; return; }
+            }
             if (!Shift && OnSelectedAreaEdge(chart, map, at)) { drag = Drag.Resize; return; }
             var picked = NextHit(chart.HitList(map, at.x, at.y), at);
             if (picked != null)
@@ -750,7 +821,7 @@ namespace ChartroomAtSea
         {
             chart.ToWorld(map, at.x, at.y, out double lon, out double lat);
             var cursor = new GeoPoint(lat, lon);
-            double step = 360.0 / Ui.SearchPoints;
+            double step = 360.0 / Plugin.SearchPoints.Value;
             double bearing = System.Math.Round(ChartGeometry.Bearing(pressPoint, cursor) / step) * step % 360;
             double? magnet = free ? null : chart.SnapAlongRay(map, pressPoint, bearing, at.x, at.y);
             snapped = magnet != null;
@@ -791,18 +862,41 @@ namespace ChartroomAtSea
 
         private void DragTo(ChartData chart, SheetRect map, Vector2 at)
         {
+            if (drag == Drag.Opacity)
+            {
+                var art = Ui.Tool == "draw" ? Ui.Pen : chart.PrimaryItem as ChartArt;
+                if (art == null || art.Locked) return;
+                double value = Mathf.Round(100 * Mathf.Clamp01((at.x - opacityTrack.X - 8) / (opacityTrack.W - 16)));
+                if (value == art.Opacity) return;
+                if (!dragging && art != Ui.Pen) chart.Record();
+                dragging = true;
+                art.Opacity = value;
+                dirty = true;
+                return;
+            }
             if (!dragging)
             {
-                if ((at - pressSheet).magnitude <= DragThreshold) return;
+                if (drag != Drag.Draw && (at - pressSheet).magnitude <= DragThreshold) return;
                 dragging = true;
                 lastEmptyClickTime = -10f; // a drag never counts as the first click of a double-click
                 if (drag == Drag.Move && Time.unscaledTime - pressTime < HoldToMove) drag = Drag.Pan;
-                if (drag == Drag.Move || drag == Drag.Resize) chart.Record(); // the whole drag is one change to undo
+                if (drag == Drag.Move || drag == Drag.Resize || drag == Drag.ArtSize || drag == Drag.ArtRotate) chart.Record(); // the whole drag is one change to undo
             }
             switch (drag)
             {
+                case Drag.ArtSize:
+                case Drag.ArtRotate:
+                    if (chart.PrimaryItem is ChartArt image && !image.IsStroke && !image.Locked)
+                    {
+                        image.SheetCenter(chart, map, out double cx, out double cy);
+                        image.Transform(at.x-cx, at.y-cy, chart.Zoom, drag == Drag.ArtRotate);
+                    }
+                    break;
+                case Drag.Draw:
+                    if (map.Contains(at.x, at.y)) Sample(chart, map, at);
+                    break;
                 case Drag.Pan: chart.Pan(at.x - lastSheet.x, at.y - lastSheet.y); break;
-                case Drag.Move: chart.MoveSelected(at.x - lastSheet.x, at.y - lastSheet.y); break;
+                case Drag.Move: chart.MoveSelected(map, at.x - lastSheet.x, at.y - lastSheet.y); break;
                 case Drag.Marquee:
                     Ui.Marquee = new SheetRect(Mathf.Min(pressSheet.x, at.x), Mathf.Min(pressSheet.y, at.y),
                         Mathf.Abs(at.x - pressSheet.x), Mathf.Abs(at.y - pressSheet.y));
@@ -828,6 +922,14 @@ namespace ChartroomAtSea
 
         private void Release(ChartData chart, SheetRect map)
         {
+            if (drag == Drag.Draw && Ui.Draft != null)
+            {
+                var points = Ui.Draft.Points;
+                for (int i = 0; i < points.Count; i++) points[i] = System.Math.Round(points[i], 7);
+                chart.Place(Ui.Draft);
+                chart.Select(null, false);
+                Ui.Draft = null;
+            }
             if (drag == Drag.Marquee && dragging)
                 foreach (var item in chart.ItemsIn(map, pressSheet.x, pressSheet.y, lastSheet.x, lastSheet.y))
                     if (!chart.IsSelected(item.Id)) chart.Selection.Add(item.Id);
@@ -883,7 +985,30 @@ namespace ChartroomAtSea
             {
                 case "menu":
                     Ui.OpenMenu = Ui.OpenMenu == arg ? null : arg;
-                    if (Ui.OpenMenu != null) Ui.LibraryOpen = Ui.BoatsOpen = false; // a library would show through the menu
+                    if (Ui.OpenMenu != null) Ui.LibraryOpen = Ui.BoatsOpen = Ui.CompareOpen = false; // a library would show through the menu
+                    return;
+                case "items-filter": Ui.ItemsFilter = arg; Ui.ItemsScroll = 0; return;
+                case "brush-group": Ui.BrushGroup = arg; return;
+                case "favourite":
+                    if (!Ui.Favourites.Remove(arg)) Ui.Favourites.Add(arg);
+                    if (Ui.Favourites.Count == 0 && Ui.BrushGroup == "Favourites") Ui.BrushGroup = "Ink";
+                    Plugin.FavouriteBrushes.Value = string.Join(",", Ui.Favourites);
+                    return;
+                case "brush":
+                    EditArt(chart, Ui.Tool == "draw" ? Ui.Pen : item as ChartArt, "brush", arg);
+                    return;
+                case "gallery":
+                    ArtGallery.Browse(Ui, arg);
+                    if (arg == "refresh" || arg == "prev" || arg == "next")
+                    {
+                        Ui.FlashAction = action;
+                        flashUntil = Time.unscaledTime + 0.14f;
+                    }
+                    return;
+                case "art":
+                case "tint":
+                    if (arg == "erase") Ui.Eraser = !Ui.Eraser;
+                    else EditArt(chart, Ui.Tool == "draw" ? Ui.Pen : item as ChartArt, verb == "tint" ? "art-color" : arg, arg);
                     return;
                 case "field": Focus(chart, arg); return;
                 case "tool":
@@ -896,7 +1021,6 @@ namespace ChartroomAtSea
                         Ui.DrPercent = SheetLayout.FormatNumber(chart.DrPercent);
                     }
                     break;
-                case "search-points": Ui.SearchPoints = Ui.SearchPoints == 8 ? 16 : Ui.SearchPoints == 16 ? 32 : 8; return;
                 case "undo": chart.Undo(); break;
                 case "redo": chart.Redo(); break;
                 case "lock": chart.SetLocked(true); break;
@@ -907,8 +1031,9 @@ namespace ChartroomAtSea
                 case "toggle-right": chart.RightOpen = !chart.RightOpen; break;
                 case "layer": chart.Layers[arg] = !chart.Layer(arg); return; // the View menu stays open while ticking
                 case "item":
+                    if (Ui.Tool == "draw" || Ui.Tool == "art") SetTool("select");
                     chart.Select(arg, Shift);
-                    if (chart.IsSelected(arg)) chart.CenterOn(arg);
+                    if (chart.IsSelected(arg) && !(chart.Item(arg) is ChartArt pinnedArt && !pinnedArt.IsStroke && pinnedArt.Fixed)) chart.CenterOn(arg);
                     break;
                 case "show-name": if (feature != null) { chart.Record(); feature.ShowName = !feature.ShowName; } break;
                 case "show-island":
@@ -975,8 +1100,61 @@ namespace ChartroomAtSea
                     break;
                 case "dr-latest": Ui.DrPicked = null; Ui.DrMessage = null; break;
                 case "dr-plot": PlotDeadReckoning(chart); break;
-                case "library": Ui.LibraryOpen = true; Ui.BoatsOpen = false; Ui.LibraryScroll = 0; break;
-                case "boats": Ui.BoatsOpen = true; Ui.LibraryOpen = false; Ui.BoatScroll = 0; break;
+                case "library": Ui.LibraryOpen = true; Ui.BoatsOpen = Ui.CompareOpen = false; Ui.LibraryScroll = 0; break;
+                case "boats": Ui.BoatsOpen = true; Ui.LibraryOpen = Ui.CompareOpen = false; Ui.BoatScroll = 0; break;
+                case "voyage-follow":
+                    chart.FollowLive = !chart.FollowLive;
+                    if (chart.FollowLive) VoyageFollower.PollNow(chart, out _);
+                    else VoyageFollower.ResetChart(chart);
+                    return;
+                case "voyage-mark":
+                    Ui.MarkingTrack = !Ui.MarkingTrack;
+                    Ui.OpenMenu = null;
+                    return;
+                case "voyage-clear":
+                    chart.ClearTrack();
+                    Ui.OpenMenu = null;
+                    break;
+                case "voyage-compare":
+                    Ui.CompareOpen = true;
+                    Ui.LibraryOpen = Ui.BoatsOpen = false;
+                    Ui.OpenMenu = null;
+                    Ui.CompareScroll = 0;
+                    Ui.CompareMessage = "";
+                    Ui.VoyageFiles = VoyageFollower.ListVoyageFiles().ToArray();
+                    return;
+                case "voyage-compare-start":
+                    if (item is ChartTrackPoint tp && tp.Source == "voyage" && tp.HasTime)
+                        chart.CompareStartId = chart.CompareStartId == tp.Id ? null : tp.Id;
+                    return;
+                case "fix-label":
+                    if (item is ChartNavigatorFix fixItem) { chart.Record(); fixItem.ShowLabel = !fixItem.ShowLabel; }
+                    return;
+                case "compare-close": Ui.CompareOpen = false; break;
+                case "compare-refresh":
+                    Ui.VoyageFiles = VoyageFollower.ListVoyageFiles().ToArray();
+                    Ui.CompareScroll = 0;
+                    Ui.CompareMessage = "";
+                    return;
+                case "compare-add":
+                    if (int.TryParse(arg, NumberStyles.Integer, CultureInfo.InvariantCulture, out int vIdx) && vIdx >= 0 && vIdx < Ui.VoyageFiles.Length)
+                        Ui.CompareMessage = VoyageFollower.ImportComparison(chart, Ui.VoyageFiles[vIdx]) ?? "";
+                    return;
+                case "compare-toggle":
+                    var toggledCmp = chart.FindComparison(arg);
+                    if (toggledCmp != null) toggledCmp.Shown = !toggledCmp.Shown;
+                    return;
+                case "compare-remove":
+                    chart.RemoveComparison(arg);
+                    return;
+                case "compare-align":
+                    Ui.CompareAlign = !Ui.CompareAlign;
+                    return;
+                case "compare-scrub":
+                    if (arg == "0") Ui.CompareElapsed = 0;
+                    else if (double.TryParse(arg, NumberStyles.Float, CultureInfo.InvariantCulture, out double delta))
+                        Ui.CompareElapsed = ChartData.Clamp(Ui.CompareElapsed + delta, 0, System.Math.Max(0, chart.LongestComparisonElapsed()));
+                    return;
                 case "boats-close": Ui.BoatsOpen = false; break;
                 case "boats-clear":
                     if (SheetLayout.BoatIdsOf(target).Length == 0) return;

@@ -17,10 +17,10 @@ namespace ChartroomAtSea
             public Vector3 Position, Rotation;
         }
 
-        // Placed and nudged in game with shop markers (0.2.3, 2026-12-09), on the counters beside each shop's maps.
+        // Placed and nudged in game with shop markers (Fort Aestrin updated 2026-12-12), on the counters beside each shop's maps.
         private static readonly Spot[] Spots =
         {
-            new Spot { Island = 15, Position = new Vector3(-75.33f, 2.65f, 44.62f), Rotation = new Vector3(0f, 180f, 0f) },      // Fort Aestrin
+            new Spot { Island = 15, Position = new Vector3(-76.13f, 2.50f, 44.73f), Rotation = new Vector3(11.9f, 186.8f, 359.1f) }, // Fort Aestrin
             new Spot { Island = 9, Position = new Vector3(-89.33f, 3.99f, -543.24f), Rotation = new Vector3(0f, 225.1f, 0f) },  // Dragon Cliffs
             new Spot { Island = 1, Position = new Vector3(1525.33f, 6.24f, -384.03f), Rotation = new Vector3(10f, 234.8f, 359.6f) }, // Gold Rock City
         };
