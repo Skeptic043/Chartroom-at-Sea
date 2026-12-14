@@ -3,7 +3,7 @@
 ## 0.4.8
 
 ### New
-- Sea charts are now also sold in 4 additional locations
+- Sea charts are now also sold in 4 additional locations (thanks HerpDerp on Discord for the suggestion)
 
 ## 0.4.6
 
