@@ -20,7 +20,7 @@ Install Chartroom at Sea through [Sailwind Mod Synchronizer](https://github.com/
 
 ## How it works
 
-The charts are sold at the navigation vendors in the 3 capital cities.
+The charts are sold at the navigation vendors in the 3 capital cities as well as 4 other locations.
 
 ![A sea chart for sale at the Gold Rock City navigation vendor](https://raw.githubusercontent.com/Skeptic043/Chartroom-at-Sea/main/assets/shop-gold-rock-city.jpg)
 

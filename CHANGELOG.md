@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.8
+
+### New
+- Sea charts are now also sold in 4 additional locations
+
 ## 0.4.6
 
 ### New

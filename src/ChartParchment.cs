@@ -35,6 +35,7 @@ namespace ChartroomAtSea
             base.OnLoad();
             Surface = transform.Find(SurfaceName);
             unfoldedColliderSize = GetComponent<BoxCollider>().size;
+            if (!sold && ChartShops.IsRolledSpawner(transform.parent)) amount = 1f;
             SetRolled(Rolled);
             if (Surface && !texture)
             {
