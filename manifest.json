@@ -1,8 +1,8 @@
 {
   "name": "Chartroom_at_Sea",
-  "version_number": "0.4.8",
+  "version_number": "0.5.2",
   "website_url": "https://github.com/Skeptic043/Chartroom-at-Sea",
-  "description": "Sailwind Chartroom on a chart aboard your boat. Buy one in a capital's map shop and press E at it to sit down and chart.",
+  "description": "Adds a fully functional custom chart for mapping, allowing you to chart your voyages on the sea.",
   "dependencies": [
     "BepInEx-BepInExPack-5.4.2305"
   ]

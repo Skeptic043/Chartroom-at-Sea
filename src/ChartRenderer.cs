@@ -326,7 +326,7 @@ namespace ChartroomAtSea
             chart.ToSheet(map, lon, lat, out double ax, out double ay);
             chart.ToSheet(map, endLon, endLat, out double bx, out double by);
             Vector2 a = new Vector2((float)ax, (float)ay), b = new Vector2((float)bx, (float)by);
-            var ink = Color(selected ? Ink.Accent : Ink.Text);
+            var ink = selected ? Color(Ink.Accent) : WindColor;
             float length = (b - a).magnitude;
             var along = length > 0 ? (b - a) / length : Vector2.zero;
             // Only the part over the map is dashed, so a long line zoomed far in stays a small mesh.
@@ -457,7 +457,7 @@ namespace ChartroomAtSea
         {
             if (boat == null) return;
             BoatCatalog.Shapes(boat, full, out var sails, out var hull, out var lines, out var ports);
-            var stroke = Color(selected ? Ink.Accent : Ink.Text);
+            var stroke = selected ? Color(Ink.Accent) : BoatColor;
             float[] Place(float[] points)
             {
                 var placed = new float[points.Length];
@@ -637,7 +637,7 @@ namespace ChartroomAtSea
             chart.WindEnds(map, wind, out double ax, out double ay, out double bx, out double by);
             Vector2 a = new Vector2((float)ax, (float)ay), b = new Vector2((float)bx, (float)by);
             float size = (float)chart.WindLength / (34 * S);
-            var ink = Color(selected ? Ink.Accent : Ink.Text);
+            var ink = selected ? Color(Ink.Accent) : WindColor;
             var direction = (b - a).normalized;
             fills.Line(a, b - direction * (4 * S * Mathf.Max(size, 0.5f)), (selected ? 2.5f : 2f) * Mathf.Max(size, 0.6f) * S, ink);
             Head(fills, b, direction, Mathf.Max(size, 0.5f) * S, 0, -9, -6, 5, ink);
@@ -677,12 +677,12 @@ namespace ChartroomAtSea
                 bool routeSelected = chart.IsSelected(route.Id);
                 bool active = routeSelected || route.Points.Exists(p => chart.IsSelected(p.Id));
                 float alpha = active ? 0.95f : 0.55f;
-                DrawLegs(fills, chart, map, route.Points, (routeSelected ? 2.5f : 2f) * S, Fade(Color(routeSelected ? Ink.Accent : Ink.Text), alpha), active);
+                DrawLegs(fills, chart, map, route.Points, (routeSelected ? 2.5f : 2f) * S, Fade(routeSelected ? Color(Ink.Accent) : RouteColor, alpha), active);
                 foreach (var point in route.Points)
                 {
                     var at = At(chart, map, point.Lon, point.Lat);
                     if (chart.IsSelected(point.Id)) Halo(fills, map, at);
-                    fills.Circle(at, (float)chart.DotRadius, Fade(Color(Ink.Text), alpha));
+                    fills.Circle(at, (float)chart.DotRadius, Fade(RouteColor, alpha));
                     if (point.Name.Length > 0 && chart.Layer("labels")) LabelWithHalo(point.Name, at.x, at.y - 10 * S, Ink.Text, TextAnchor.UpperCenter, chart.IsSelected(point.Id), true);
                 }
             }
@@ -692,7 +692,7 @@ namespace ChartroomAtSea
         private static void DrawRoute(MeshBuilder fills, ChartData chart, SheetRect map)
         {
             if (chart.Route.Count == 0 || !chart.Layer("routes")) return;
-            var ink = Color(Ink.Text);
+            var ink = RouteColor;
             DrawLegs(fills, chart, map, chart.Route, 2.5f * S, ink, true);
             float radius = (float)chart.WaypointRadius;
             for (int i = 0; i < chart.Route.Count; i++)
@@ -702,7 +702,7 @@ namespace ChartroomAtSea
                 bool selected = chart.IsSelected(point.Id);
                 if (selected) Halo(fills, map, at);
                 fills.Disc(at, radius, Color(Ink.Paper));
-                fills.Ring(at, radius, 2 * S, Color(selected ? Ink.Accent : Ink.Text));
+                fills.Ring(at, radius, 2 * S, selected ? Color(Ink.Accent) : RouteColor);
                 // The waypoint number only fits once the waypoint is near full size.
                 if (radius >= 4.5f * S) MapLabel((i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), at.x, at.y, 8 * S, Ink.Text, TextAnchor.MiddleCenter);
                 if (point.Name.Length > 0 && chart.Layer("labels")) LabelWithHalo(point.Name, at.x, at.y - 12 * S, selected ? Ink.Accent : Ink.Text, TextAnchor.UpperCenter, selected, true);
@@ -936,7 +936,7 @@ namespace ChartroomAtSea
         private static void DrawDr(MeshBuilder fills, ChartData chart, SheetRect map, ChartDr position, bool selected)
         {
             var at = At(chart, map, position.Lon, position.Lat);
-            var ink = Color(selected ? Ink.Accent : Ink.Text);
+            var ink = selected ? Color(Ink.Accent) : WindColor;
             fills.Dashed(new[] { At(chart, map, position.FromLon, position.FromLat), at }, false, 6 * S, 4 * S, 1.5f * S, ink, View(map));
             float radius = (float)(position.SigmaNm / ChartData.MilesPerDegree * chart.Zoom);
             if (radius >= 3 * S)
@@ -1222,6 +1222,12 @@ namespace ChartroomAtSea
         private static readonly Color Clear = new Color(0f, 0f, 0f, 0f);
 
         public static readonly Color DefaultHighlight = new Color32(0x80, 0x1A, 0x0E, 0xFF);
+        public static readonly Color DefaultInk = new Color32(12, 8, 4, 255);
+        public static readonly Color DefaultGrid = new Color32(26, 32, 44, 215);
+        public static readonly Color DefaultPanel = new Color32(172, 140, 124, 252);
+        public static readonly Color DefaultRoute = new Color32(12, 8, 4, 255);
+        public static readonly Color DefaultWind = new Color32(12, 8, 4, 255);
+        public static readonly Color DefaultBoat = new Color32(12, 8, 4, 255);
         public static readonly Color DefaultTrackDay = new Color32(0x1D, 0x45, 0x6B, 0xFF);
         public static readonly Color DefaultTrackNight = new Color32(0x3D, 0x4A, 0x8F, 0xFF);
         public static readonly Color DefaultTrackWind = new Color32(0x22, 0x6B, 0x48, 0xFF);
@@ -1229,6 +1235,12 @@ namespace ChartroomAtSea
 
         /// <summary>Adjustable chart inks, from BepInEx config.</summary>
         public static Color Highlight = DefaultHighlight;
+        public static Color InkColor = DefaultInk;
+        public static Color GridColor = DefaultGrid;
+        public static Color PanelColor = DefaultPanel;
+        public static Color RouteColor = DefaultRoute;
+        public static Color WindColor = DefaultWind;
+        public static Color BoatColor = DefaultBoat;
         public static Color TrackDayColor = DefaultTrackDay;
         public static Color TrackNightColor = DefaultTrackNight;
         public static Color TrackWindColor = DefaultTrackWind;
@@ -1239,20 +1251,20 @@ namespace ChartroomAtSea
         {
             switch (ink)
             {
-                case Ink.Wash: return new Color32(90, 66, 38, 34);
-                case Ink.Shade: return new Color32(90, 66, 38, 80);
+                case Ink.Wash: return new Color(PanelColor.r * 0.52f, PanelColor.g * 0.47f, PanelColor.b * 0.31f, 34f / 255f);
+                case Ink.Shade: return new Color(PanelColor.r * 0.52f, PanelColor.g * 0.47f, PanelColor.b * 0.31f, 80f / 255f);
                 case Ink.Line: return new Color32(30, 24, 18, 235);
-                case Ink.Grid: return new Color32(26, 32, 44, 215);
-                case Ink.GridFine: return new Color32(26, 32, 44, 110);
+                case Ink.Grid: return GridColor;
+                case Ink.GridFine: return new Color(GridColor.r, GridColor.g, GridColor.b, GridColor.a * 0.51f);
                 case Ink.ToolGold: return new Color32(112, 76, 4, 255);
                 case Ink.ToolPurple: return new Color32(90, 48, 115, 255);
                 case Ink.ToolGrey: return new Color32(68, 69, 67, 255);
-                case Ink.Text: return new Color32(12, 8, 4, 255);
-                // Secondary writing is a dark brown, close to the main ink, so it never fades into the parchment.
-                case Ink.Muted: return new Color32(34, 25, 15, 255);
+                case Ink.Text: return InkColor;
+                // Secondary writing stays close to the main ink so it never fades into the parchment.
+                case Ink.Muted: return UnityEngine.Color.Lerp(InkColor, PanelColor, 0.14f);
                 case Ink.Accent: return Highlight;
                 case Ink.Land: return new Color32(118, 98, 66, 165);
-                case Ink.LandEdge: return new Color32(40, 30, 18, 240);
+                case Ink.LandEdge: return new Color(InkColor.r, InkColor.g, InkColor.b, 240f / 255f);
                 case Ink.Town: return new Color32(92, 66, 38, 200);
                 case Ink.Rock: return new Color32(70, 64, 56, 190);
                 case Ink.Halo: return new Color32(222, 204, 166, 225);
@@ -1260,10 +1272,10 @@ namespace ChartroomAtSea
                 // Behind map labels: a thin, half-clear wash of parchment, enough to lift a label off a line without
                 // drawing a pale outline around it.
                 // Unavailable choices: the dark ink, mostly clear, so they read as greyed out.
-                case Ink.Disabled: return new Color32(34, 25, 15, 150);
+                case Ink.Disabled: return new Color(InkColor.r, InkColor.g, InkColor.b, 150f / 255f);
                 // Popouts, menus and the libraries over the chart: opaque, so the chart under them is hidden, in the
                 // parchment's own colour (its paint texture under the sheet, tinted as Sailwind's material tints it).
-                case Ink.Sheet: return new Color32(172, 140, 124, 252);
+                case Ink.Sheet: return PanelColor;
                 case Ink.LabelHalo: return new Color32(214, 196, 158, 120);
                 case Ink.NoteRed: return new Color32(214, 104, 84, 252);
                 case Ink.NoteBlue: return new Color32(104, 140, 214, 252);

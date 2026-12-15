@@ -67,6 +67,7 @@ namespace ChartroomAtSea
         public int BoatScroll;
         public int ItemsScroll;
         public bool MapMenu;
+        public bool VoyageMenu = true;
         /// <summary>The drop-down list open under one of the panel's choice buttons, by name.</summary>
         public string OpenDropdown;
         /// <summary>How far the inspector is scrolled, in sheet pixels, and which item it was scrolled for.</summary>
@@ -215,6 +216,7 @@ namespace ChartroomAtSea
             int slot = 0;
             foreach (var m in Menus)
             {
+                if (m == "Voyage" && !ui.VoyageMenu) continue;
                 if (m == "Map" && !ui.MapMenu) continue;
                 if (m == menu) return slot;
                 slot++;

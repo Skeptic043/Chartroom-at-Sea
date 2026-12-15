@@ -4,7 +4,7 @@
     <TargetFramework>netstandard2.0</TargetFramework>
     <AssemblyName>ChartroomAtSea</AssemblyName>
     <RootNamespace>ChartroomAtSea</RootNamespace>
-    <Version>0.4.8</Version>
+    <Version>0.5.2</Version>
     <Product>Chartroom at Sea</Product>
     <Description>Desktop Chartroom on a parchment in Sailwind.</Description>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
@@ -48,6 +48,10 @@
     </Reference>
     <Reference Include="UnityEngine.TextRenderingModule">
       <HintPath>$(SailwindManaged)\UnityEngine.TextRenderingModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.IMGUIModule">
+      <HintPath>$(SailwindManaged)\UnityEngine.IMGUIModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.PhysicsModule">

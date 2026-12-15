@@ -903,6 +903,14 @@ namespace ChartroomAtSea.Tests
             foreach (var e in voyageElements)
                 Check(e.Rect.X >= 0 && e.Rect.Right <= SheetLayout.Width && e.Rect.Y >= 0 && e.Rect.Top <= SheetLayout.Height, "Voyage menu element outside sheet");
 
+            var hiddenVoyageUi = new ChartUiState { VoyageMenu = false, OpenMenu = "Voyage" };
+            var hiddenVoyageElems = SheetLayout.Build(chart, hiddenVoyageUi);
+            Check(!hiddenVoyageElems.Exists(e => e.Action == "menu:Voyage"), "Voyage menu button still shown when VoyageMenu is false");
+            Check(!hiddenVoyageElems.Exists(e => e.Overlay && e.Action == "voyage-follow"), "Voyage menu popout still shown when VoyageMenu is false");
+            var syncBtn = hiddenVoyageElems.First(e => e.Action == "menu:Sync");
+            var viewBtn = hiddenVoyageElems.First(e => e.Action == "menu:View");
+            Check(syncBtn.Rect.X > viewBtn.Rect.X && syncBtn.Rect.X - viewBtn.Rect.X < 130, "Sync button did not compact into Voyage slot");
+
             // Compare overlay, TrackInspector and FixInspector fit on the sheet.
             var compareUi = new ChartUiState { CompareOpen = true, CompareAlign = true, VoyageFiles = new[] { "run.voyage.json" } };
             foreach (var e in SheetLayout.Build(chart, compareUi))

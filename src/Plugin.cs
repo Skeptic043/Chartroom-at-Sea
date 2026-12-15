@@ -11,7 +11,7 @@ namespace ChartroomAtSea
     {
         public const string Guid = "com.skeptic043.sailwind.chartroomatsea";
         public const string Name = "Chartroom at Sea";
-        public const string Version = "0.4.8";
+        public const string Version = "0.5.2";
 
         internal static ManualLogSource Log;
         // Sailwind plays one game per launch (quitting exits the game). A new game starts with no charts; loading
@@ -27,6 +27,8 @@ namespace ChartroomAtSea
         internal static ConfigEntry<string> PictureFolders;
         /// <summary>Shows the Map menu, whose layers reveal where things really are. Off by default.</summary>
         internal static ConfigEntry<bool> MapMenu;
+        /// <summary>Shows the Voyage menu for Voyage Recorder tracks and voyage comparisons. On by default.</summary>
+        internal static ConfigEntry<bool> VoyageMenu;
         /// <summary>Optional realism toggles to hide coordinates, passage times, or distance readouts.</summary>
         internal static ConfigEntry<bool> HideCoordinates;
         internal static ConfigEntry<bool> HideTimeReadouts;
@@ -36,6 +38,12 @@ namespace ChartroomAtSea
         internal static ConfigEntry<int> DesktopSyncPort;
         /// <summary>The ink for selected items and switched-on options, as a hex colour.</summary>
         internal static ConfigEntry<UnityEngine.Color> HighlightColor;
+        internal static ConfigEntry<UnityEngine.Color> InkColor;
+        internal static ConfigEntry<UnityEngine.Color> GridColor;
+        internal static ConfigEntry<UnityEngine.Color> PanelColor;
+        internal static ConfigEntry<UnityEngine.Color> RouteColor;
+        internal static ConfigEntry<UnityEngine.Color> WindColor;
+        internal static ConfigEntry<UnityEngine.Color> BoatColor;
         internal static ConfigEntry<UnityEngine.Color> TrackDayColor;
         internal static ConfigEntry<UnityEngine.Color> TrackNightColor;
         internal static ConfigEntry<UnityEngine.Color> TrackWindColor;
@@ -56,22 +64,30 @@ namespace ChartroomAtSea
             PictureFolders = Config.Bind("Artwork", "Picture folders", "",
                 "Folders to choose artwork from, separated by |. Subfolders are included. PNG, JPEG, GIF and BMP are supported everywhere; WebP is supported on Windows. Example: D:\\Art | E:\\Sailwind\\Charts");
             MapMenu = Config.Bind("Chart", "Enable map menu", false,
-                "Adds the Map menu to the chart which shows options to display real map locations");
+                new ConfigDescription("Adds the Map menu to the chart which shows options to display real map locations", null, new ConfigurationManagerAttributes { Order = 100 }));
+            VoyageMenu = Config.Bind("Chart", "Enable voyage menu", true,
+                new ConfigDescription("Shows the Voyage menu on the chart for Voyage Recorder tracks and voyage comparisons.", null, new ConfigurationManagerAttributes { Order = 99 }));
             HideCoordinates = Config.Bind("Chart", "Hide coordinates", false,
-                "Hides latitude and longitude coordinates on the grid and in inspectors.");
+                new ConfigDescription("Hides latitude and longitude coordinates on the grid and in inspectors.", null, new ConfigurationManagerAttributes { Order = 90 }));
             HideTimeReadouts = Config.Bind("Chart", "Hide time readouts", false,
-                "Hides estimated passage time readouts on measure lines, kept lines, and routes.");
+                new ConfigDescription("Hides estimated passage time readouts on measure lines, kept lines, and routes.", null, new ConfigurationManagerAttributes { Order = 89 }));
             HideDistances = Config.Bind("Chart", "Hide distances", false,
-                "Hides distance readouts (nm) on measure lines, kept lines, and routes.");
+                new ConfigDescription("Hides distance readouts (nm) on measure lines, kept lines, and routes.", null, new ConfigurationManagerAttributes { Order = 88 }));
             DesktopSyncEnabled = Config.Bind("Sync", "Sync with desktop Chartroom", true,
                 "Allows opted-in parchments to connect live to desktop Sailwind Chartroom on this PC (127.0.0.1). Turn on Connect to Sailwind under File > Game link in desktop Chartroom as well.");
             DesktopSyncPort = Config.Bind("Sync", "Desktop Chartroom port", 47821,
                 "Local port used to connect to desktop Sailwind Chartroom (default 47821).");
-            HighlightColor = BindColor("Chart", "Highlight color", ChartRenderer.DefaultHighlight, "Changes highlight color", c => ChartRenderer.Highlight = c);
-            TrackDayColor = BindColor("Chart", "Track day color", ChartRenderer.DefaultTrackDay, "Color of Voyage Recorder track lines, day dots, and latest position.", c => ChartRenderer.TrackDayColor = c);
-            TrackNightColor = BindColor("Chart", "Track night color", ChartRenderer.DefaultTrackNight, "Color of Voyage Recorder night position rings.", c => ChartRenderer.TrackNightColor = c);
-            TrackWindColor = BindColor("Chart", "Track wind color", ChartRenderer.DefaultTrackWind, "Color of Voyage Recorder wind arrows.", c => ChartRenderer.TrackWindColor = c);
-            NavigatorFixColor = BindColor("Chart", "Navigator fix color", ChartRenderer.DefaultNavigatorFix, "Color of Voyage Recorder navigator fixes.", c => ChartRenderer.NavigatorFixColor = c);
+            HighlightColor = BindColor("Chart", "Highlight color", ChartRenderer.DefaultHighlight, "Changes highlight color", c => ChartRenderer.Highlight = c, order: 50);
+            InkColor = BindColor("Chart", "Text and ink color", ChartRenderer.DefaultInk, "Color of chart text and general ink.", c => ChartRenderer.InkColor = c, order: 49);
+            GridColor = BindColor("Chart", "Grid color", ChartRenderer.DefaultGrid, "Color of latitude and longitude grid lines.", c => ChartRenderer.GridColor = c, order: 48);
+            PanelColor = BindColor("Chart", "Panel color", ChartRenderer.DefaultPanel, "Color of popout menus, overlays, and panel tint.", c => ChartRenderer.PanelColor = c, order: 47);
+            RouteColor = BindColor("Chart", "Route color", ChartRenderer.DefaultRoute, "Color of plotted and saved routes.", c => ChartRenderer.RouteColor = c, order: 46);
+            WindColor = BindColor("Chart", "Wind color", ChartRenderer.DefaultWind, "Color of placed wind arrows.", c => ChartRenderer.WindColor = c, order: 45);
+            BoatColor = BindColor("Chart", "Boat color", ChartRenderer.DefaultBoat, "Color of boat markers.", c => ChartRenderer.BoatColor = c, order: 44);
+            TrackDayColor = BindColor("Chart", "Track day color", ChartRenderer.DefaultTrackDay, "Color of Voyage Recorder track lines, day dots, and latest position.", c => ChartRenderer.TrackDayColor = c, order: 43);
+            TrackNightColor = BindColor("Chart", "Track night color", ChartRenderer.DefaultTrackNight, "Color of Voyage Recorder night position rings.", c => ChartRenderer.TrackNightColor = c, order: 42);
+            TrackWindColor = BindColor("Chart", "Track wind color", ChartRenderer.DefaultTrackWind, "Color of Voyage Recorder wind arrows.", c => ChartRenderer.TrackWindColor = c, order: 41);
+            NavigatorFixColor = BindColor("Chart", "Navigator fix color", ChartRenderer.DefaultNavigatorFix, "Color of Voyage Recorder navigator fixes.", c => ChartRenderer.NavigatorFixColor = c, order: 40);
             GameWorld.Install();
             ChartShops.Install();
             VoyageFollower.Install(gameObject);
@@ -82,6 +98,20 @@ namespace ChartroomAtSea
             MapMenu.SettingChanged += (_, __) =>
             {
                 ChartMap.Enabled = MapMenu.Value; // the map islands show only while the Map menu is on
+                if (ChartMode.Ui != null)
+                {
+                    ChartMode.Ui.MapMenu = MapMenu.Value;
+                    if (!MapMenu.Value && ChartMode.Ui.OpenMenu == "Map") ChartMode.Ui.OpenMenu = null;
+                }
+                RedrawAllParchments();
+            };
+            VoyageMenu.SettingChanged += (_, __) =>
+            {
+                if (ChartMode.Ui != null)
+                {
+                    ChartMode.Ui.VoyageMenu = VoyageMenu.Value;
+                    if (!VoyageMenu.Value && ChartMode.Ui.OpenMenu == "Voyage") ChartMode.Ui.OpenMenu = null;
+                }
                 RedrawAllParchments();
             };
             SheetLayout.HideCoordinates = HideCoordinates.Value;
@@ -103,9 +133,14 @@ namespace ChartroomAtSea
             foreach (var parchment in UnityEngine.Object.FindObjectsOfType<ChartParchment>()) parchment.Redraw();
         }
 
-        private ConfigEntry<UnityEngine.Color> BindColor(string section, string key, UnityEngine.Color fallback, string description, Action<UnityEngine.Color> apply)
+        private ConfigEntry<UnityEngine.Color> BindColor(string section, string key, UnityEngine.Color fallback, string description, Action<UnityEngine.Color> apply, int order)
         {
-            var entry = Config.Bind(section, key, fallback, description);
+            var desc = new ConfigDescription(description, null, new ConfigurationManagerAttributes
+            {
+                Order = order,
+                CustomDrawer = DrawColor
+            });
+            var entry = Config.Bind(section, key, fallback, desc);
             apply(entry.Value);
             entry.SettingChanged += (_, __) =>
             {
@@ -113,6 +148,92 @@ namespace ChartroomAtSea
                 foreach (var parchment in UnityEngine.Object.FindObjectsOfType<ChartParchment>()) parchment.Redraw();
             };
             return entry;
+        }
+
+        private static UnityEngine.Texture2D swatchTex, checkerTex;
+        private static readonly System.Collections.Generic.Dictionary<ConfigEntryBase, (UnityEngine.Color Color, string Draft)> HexDrafts = new System.Collections.Generic.Dictionary<ConfigEntryBase, (UnityEngine.Color, string)>();
+
+        private static void DrawColor(ConfigEntryBase entry)
+        {
+            var c = (UnityEngine.Color)entry.BoxedValue;
+            if (swatchTex == null)
+            {
+                swatchTex = new UnityEngine.Texture2D(1, 1);
+                swatchTex.SetPixel(0, 0, UnityEngine.Color.white);
+                swatchTex.Apply();
+            }
+            if (checkerTex == null)
+            {
+                checkerTex = new UnityEngine.Texture2D(12, 12) { filterMode = UnityEngine.FilterMode.Point, wrapMode = UnityEngine.TextureWrapMode.Repeat };
+                var light = new UnityEngine.Color32(190, 190, 190, 255);
+                var dark = new UnityEngine.Color32(115, 115, 115, 255);
+                for (int y = 0; y < 12; y++)
+                    for (int x = 0; x < 12; x++)
+                        checkerTex.SetPixel(x, y, ((x / 6) + (y / 6)) % 2 == 0 ? light : dark);
+                checkerTex.Apply();
+            }
+
+            UnityEngine.GUILayout.BeginVertical(UnityEngine.GUILayout.ExpandWidth(true));
+
+            // Row 1: color preview box (with checkerboard for opacity) + editable hex code (#RRGGBB or #RRGGBBAA).
+            UnityEngine.GUILayout.BeginHorizontal(UnityEngine.GUILayout.ExpandWidth(true));
+            var swatchRect = UnityEngine.GUILayoutUtility.GetRect(56, 22, UnityEngine.GUILayout.Width(56), UnityEngine.GUILayout.Height(22));
+            var prev = UnityEngine.GUI.color;
+            UnityEngine.GUI.color = new UnityEngine.Color(0.25f, 0.25f, 0.25f, 1f);
+            UnityEngine.GUI.DrawTexture(swatchRect, swatchTex);
+            var inner = new UnityEngine.Rect(swatchRect.x + 1, swatchRect.y + 1, swatchRect.width - 2, swatchRect.height - 2);
+            UnityEngine.GUI.color = UnityEngine.Color.white;
+            UnityEngine.GUI.DrawTextureWithTexCoords(inner, checkerTex, new UnityEngine.Rect(0, 0, inner.width / 12f, inner.height / 12f));
+            UnityEngine.GUI.color = c;
+            UnityEngine.GUI.DrawTexture(inner, swatchTex);
+            UnityEngine.GUI.color = prev;
+
+            UnityEngine.GUILayout.Space(6);
+            string currentHex = "#" + UnityEngine.ColorUtility.ToHtmlStringRGBA(c);
+            string draft = HexDrafts.TryGetValue(entry, out var saved) && saved.Color == c ? saved.Draft : currentHex;
+            string edited = UnityEngine.GUILayout.TextField(draft, 9, UnityEngine.GUILayout.Width(86));
+            if (edited != draft)
+            {
+                string candidate = edited.StartsWith("#") ? edited : "#" + edited;
+                if ((candidate.Length == 7 || candidate.Length == 9) && UnityEngine.ColorUtility.TryParseHtmlString(candidate, out var parsed))
+                {
+                    c = parsed;
+                    entry.BoxedValue = c;
+                    HexDrafts[entry] = (c, edited);
+                }
+                else
+                {
+                    HexDrafts[entry] = (c, edited);
+                }
+            }
+            UnityEngine.GUILayout.FlexibleSpace();
+            UnityEngine.GUILayout.EndHorizontal();
+
+            // Row 2: R, G, B, and Opacity sliders with clear labels.
+            UnityEngine.GUILayout.BeginHorizontal(UnityEngine.GUILayout.ExpandWidth(true));
+            float r = ChannelSlider("R", c.r, 14);
+            float g = ChannelSlider("G", c.g, 14);
+            float b = ChannelSlider("B", c.b, 14);
+            float a = ChannelSlider("Opacity", c.a, 48);
+            UnityEngine.GUILayout.EndHorizontal();
+
+            UnityEngine.GUILayout.EndVertical();
+
+            if (!UnityEngine.Mathf.Approximately(r, c.r) || !UnityEngine.Mathf.Approximately(g, c.g) ||
+                !UnityEngine.Mathf.Approximately(b, c.b) || !UnityEngine.Mathf.Approximately(a, c.a))
+            {
+                var updated = new UnityEngine.Color(r, g, b, a);
+                entry.BoxedValue = updated;
+                HexDrafts[entry] = (updated, "#" + UnityEngine.ColorUtility.ToHtmlStringRGBA(updated));
+            }
+        }
+
+        private static float ChannelSlider(string label, float value, float labelWidth)
+        {
+            UnityEngine.GUILayout.Label(label, UnityEngine.GUILayout.Width(labelWidth));
+            float next = UnityEngine.GUILayout.HorizontalSlider(value, 0f, 1f, UnityEngine.GUILayout.ExpandWidth(true));
+            UnityEngine.GUILayout.Space(4);
+            return next;
         }
 
         private static void Patch(Harmony harmony, Type type, string method, string patch, bool prefix)

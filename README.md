@@ -2,7 +2,7 @@
 
 # Chartroom at Sea
 
-Chartroom at Sea adds a fully functioning chart in Sailwind that is fully compatible with [Sailwind Chartroom](https://github.com/Skeptic043/sailwind-chartroom) and [Voyage Recorder](https://github.com/Skeptic043/sailwind-voyage-recorder).
+Chartroom at Sea adds a fully functioning chart in Sailwind. It also optionally integrates with desktop [Sailwind Chartroom](https://github.com/Skeptic043/sailwind-chartroom) and [Voyage Recorder](https://github.com/Skeptic043/sailwind-voyage-recorder), though neither is required.
 
 ![A sea chart in use](https://raw.githubusercontent.com/Skeptic043/Chartroom-at-Sea/main/assets/chart.webp)
 
@@ -46,7 +46,14 @@ Settings are in `BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg` afte
 | `Favourite brushes` | Empty | Under `Tools`, stores the brushes you pin in `Draw` |
 | `Picture folders` | Empty | Under `Artwork`, folders to choose pictures from separated by `\|` (subfolders included; PNG, JPEG, GIF, BMP everywhere; WebP on Windows only) |
 | `Enable map menu` | Off | Adds the `Map` menu, which allows access to auto-detected vanilla, [Scrambled Seas](https://github.com/NANDbrew/scrambled-seas), and [Terra Incognita](https://github.com/FluffyJesus/Terra_Incognita) |
+| `Enable voyage menu` | On | Shows or hides the `Voyage` menu on the chart |
 | `Highlight color` | Dark red | The colour of selected items on the chart |
+| `Text and ink color` | Dark ink | Color of chart text and general ink |
+| `Grid color` | Dark slate | Color of latitude and longitude grid lines |
+| `Panel color` | Warm parchment | Color of popout menus, overlays, and panel tint |
+| `Route color` | Dark ink | Color of plotted and saved routes |
+| `Wind color` | Dark ink | Color of placed wind arrows |
+| `Boat color` | Dark ink | Color of boat markers |
 | `Track day color` | Deep navy | The colour of Voyage Recorder track lines, day dots and latest position |
 | `Track night color` | Slate blue | The colour of Voyage Recorder night position rings |
 | `Track wind color` | Forest green | The colour of Voyage Recorder wind arrows |
@@ -57,9 +64,18 @@ Settings are in `BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg` afte
 | `Sync with desktop Chartroom` | On | Under `Sync`, allows opted-in charts to connect live to desktop Sailwind Chartroom on `127.0.0.1` |
 | `Desktop Chartroom port` | `47821` | Under `Sync`, local port used to connect to desktop Sailwind Chartroom |
 
+## Companion tools
+
+![Sailwind Chartroom ecosystem](https://raw.githubusercontent.com/Skeptic043/Chartroom-at-Sea/main/assets/ecosystem.png)
+
+[Voyage Recorder](https://github.com/Skeptic043/sailwind-voyage-recorder) · [Sailwind Chartroom](https://github.com/Skeptic043/sailwind-chartroom) · [Chartroom Voyages](https://skeptic043.github.io/sailwind-chartroom-voyages/)
+
 ## Compatibility
 
 No known incompatibilities.
+
+> [!WARNING]
+> In order to remove Chartroom at Sea from an existing save, install [Save Cleaner](https://github.com/NANDbrew/SaveCleaner) or [Keevi Fixes](https://github.com/KeeviDev/SailwindKeeviFixes) and load your game once Chartroom at Sea has been uninstalled.
 
 ## Credits
 

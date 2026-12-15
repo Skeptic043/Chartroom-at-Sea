@@ -114,7 +114,7 @@ namespace ChartroomAtSea
         {
             Current = parchment;
             DesktopSync.NotifyActiveParchment(parchment.ItemId);
-            Ui = new ChartUiState();
+            Ui = new ChartUiState { MapMenu = Plugin.MapMenu.Value, VoyageMenu = Plugin.VoyageMenu.Value };
             foreach (string id in Plugin.FavouriteBrushes.Value.Split(','))
                 if (Brush.Find(id) != null && !Ui.Favourites.Contains(id)) Ui.Favourites.Add(id);
             cam = nativeCam;
@@ -253,6 +253,9 @@ namespace ChartroomAtSea
             var chart = Current.Chart;
             if (chart == null) { End(); return; }
             Ui.MapMenu = Plugin.MapMenu.Value;
+            Ui.VoyageMenu = Plugin.VoyageMenu.Value;
+            if (!Ui.VoyageMenu && Ui.OpenMenu == "Voyage") Ui.OpenMenu = null;
+            if (!Ui.MapMenu && Ui.OpenMenu == "Map") Ui.OpenMenu = null;
             Ui.DesktopSynced = Plugin.Store.IsSynced(Current.ItemId);
             Ui.DesktopSyncStatus = DesktopSync.StatusText(Current.ItemId);
             bool justOpened = Time.unscaledTime - openedAt < 0.25f;
@@ -345,9 +348,55 @@ namespace ChartroomAtSea
 
         private void Type(ChartData chart)
         {
+            int multiline = MultilineLimit(Ui.FocusedField, chart.Item(fieldItemId));
+            int limit = multiline > 0 ? multiline : 100;
+            bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+            if (ctrl)
+            {
+                if (Input.GetKeyDown(KeyCode.A))
+                {
+                    Ui.FieldAllSelected = Ui.FieldText.Length > 0;
+                    dirty = true;
+                    return;
+                }
+                if (Input.GetKeyDown(KeyCode.C))
+                {
+                    GUIUtility.systemCopyBuffer = Ui.FieldText ?? "";
+                    return;
+                }
+                if (Input.GetKeyDown(KeyCode.X))
+                {
+                    GUIUtility.systemCopyBuffer = Ui.FieldText ?? "";
+                    Ui.FieldText = "";
+                    Ui.FieldAllSelected = false;
+                    SyncSearchField();
+                    dirty = true;
+                    return;
+                }
+                if (Input.GetKeyDown(KeyCode.V))
+                {
+                    string clip = GUIUtility.systemCopyBuffer;
+                    if (!string.IsNullOrEmpty(clip))
+                    {
+                        if (Ui.FieldAllSelected) { Ui.FieldText = ""; Ui.FieldAllSelected = false; }
+                        clip = clip.Replace("\r\n", "\n").Replace('\r', '\n');
+                        var sb = new System.Text.StringBuilder(Ui.FieldText);
+                        foreach (char c in clip)
+                        {
+                            if (sb.Length >= limit) break;
+                            if (c == '\n') sb.Append(multiline > 0 ? '\n' : ' ');
+                            else if (c == '\t') sb.Append(' ');
+                            else if (!char.IsControl(c)) sb.Append(c);
+                        }
+                        Ui.FieldText = sb.ToString();
+                        SyncSearchField();
+                        dirty = true;
+                    }
+                    return;
+                }
+            }
             string typed = Input.inputString;
             if (string.IsNullOrEmpty(typed)) return;
-            int multiline = MultilineLimit(Ui.FocusedField, chart.Item(fieldItemId));
             foreach (char c in typed)
             {
                 // A selected text is replaced by the first key typed, or cleared by Backspace.
@@ -363,13 +412,18 @@ namespace ChartroomAtSea
                     if (multiline > 0) Ui.FieldText += "\n";
                     else { CommitField(); dirty = true; return; }
                 }
-                else if (!char.IsControl(c) && Ui.FieldText.Length < (multiline > 0 ? multiline : 100)) Ui.FieldText += c;
+                else if (!char.IsControl(c) && Ui.FieldText.Length < limit) Ui.FieldText += c;
             }
+            SyncSearchField();
+            dirty = true;
+        }
+
+        private void SyncSearchField()
+        {
             // The search boxes filter as you type.
             if (Ui.FocusedField == "search") { Ui.LibrarySearch = Ui.FieldText; Ui.LibraryScroll = 0; }
             if (Ui.FocusedField == "items-search") { Ui.ItemsSearch = Ui.FieldText; Ui.ItemsScroll = 0; }
             if (Ui.FocusedField == "boat-search") { Ui.BoatSearch = Ui.FieldText; Ui.BoatScroll = 0; }
-            dirty = true;
         }
 
         /// <summary>Changes tool, dropping anything the last tool had under way.</summary>

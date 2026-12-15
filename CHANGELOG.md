@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.2
+
+### New
+- Added the `Enable voyage menu` setting in the config to show or hide the `Voyage` menu (thanks Vivi001 on Discord for the suggestion)
+- Added `Text and ink color`, `Grid color`, `Panel color`, `Route color`, `Wind color`, and `Boat color` settings under `Chart` in the config
+- Added clipboard copy, cut, paste, and select-all (`Ctrl+C`, `Ctrl+X`, `Ctrl+V`, `Ctrl+A`) for notes and text fields on the chart
+
 ## 0.4.8
 
 ### New
