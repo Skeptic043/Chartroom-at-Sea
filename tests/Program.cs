@@ -10,6 +10,13 @@ namespace ChartroomAtSea.Tests
 
         private static int Main()
         {
+            Run("File is first and drawing export requires strokes", () => {
+                var menu = SheetLayout.Build(new ChartData(), new ChartUiState { OpenMenu = "File" });
+                Check(menu.First(e => e.Action?.StartsWith("menu:") == true).Action == "menu:File", "File missing");
+                Check(menu.Any(e => e.Text == "Export drawing..." && e.Action == null), "empty drawing export enabled");
+            });
+            Run("drawing groups and portable PNGs round trip", ExchangeRoundTrip);
+            Run("import folder refresh lists only top-level PNGs", ImportFolder);
             Run("a saved chart reloads exactly", SavedChartReloads);
             Run("loading an older save rolls the chart back", OlderSaveRollsBack);
             Run("an empty store leaves no mod data behind", EmptyStoreRemovesKey);
@@ -188,6 +195,70 @@ namespace ChartroomAtSea.Tests
             chart.Layers["locations"] = false;
             Check(chart.Hits(MapOf(chart), 700, 400).Count == 0, "a hidden location was clicked");
             Check(chart.FeaturesIn(MapOf(chart), 600, 300, 800, 500).Count == 0, "a hidden location was boxed");
+        }
+
+        private static void ImportFolder()
+        {
+            var dir = System.IO.Directory.CreateTempSubdirectory();
+            try
+            {
+                string FileAt(string name) => System.IO.Path.Combine(dir.FullName,name);
+                System.IO.File.WriteAllText(FileAt("ignore.json"), "");
+                dir.CreateSubdirectory("nested");
+                System.IO.File.WriteAllText(FileAt("nested/hidden.png"), "");
+                Check(ExchangePng.ListFiles(dir.FullName).Length == 0,"unrelated files shown");
+                System.IO.File.WriteAllText(FileAt("z.png"), "");
+                System.IO.File.WriteAllText(FileAt("A.PNG"), "");
+                var files = ExchangePng.ListFiles(dir.FullName);
+                Check(files.SequenceEqual(new[] { FileAt("A.PNG"), FileAt("z.png") }), "refresh missed PNGs");
+                var ui = new ChartUiState { FileMode="Import drawing", Files=files };
+                var list = SheetLayout.Build(new ChartData(),ui);
+                Check(list.Any(e => e.Action=="file-pick:0" && e.Text=="A.PNG") && list.Any(e => e.Action=="file-refresh"),"picker actions");
+            }
+            finally { dir.Delete(true); }
+        }
+
+        private static void ExchangeRoundTrip()
+        {
+            var chart = new ChartData { FollowLive=true, FollowStartOffset=123 };
+            chart.Extra["gameRef"] = "local only";
+            chart.Notes.Add(new ChartNote { Id="note", Text="private note" });
+            for (int i=0;i<3;i++)
+                chart.Art.Add(new ChartArt { Id="s"+i, Style="fountain", Lon=30+i, Lat=40,
+                    Points=new double[] { 0,0,1,2 }, Pressures=new double[] { .5,1 } });
+            chart.Select("s0",false); chart.Select("s1",true);
+            chart.GroupDrawing(false);
+            chart.Select("s1",false);
+            Check(chart.SelectedStrokes().Count==2 && SheetLayout.ChartItems(chart,new ChartUiState {ItemsFilter="drawings"}).Count==2,"group selection/list");
+            chart.GroupDrawing(true);
+            Check(chart.Undo() && chart.SelectedStrokes().Count==2,"undo split lost parts");
+            chart.MoveSelected(99999,0);
+            Check(chart.Art[1].Lon-chart.Art[0].Lon==1,"group distorted at edge");
+            chart.Select("note",true);
+            byte[] image=Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+            var png=ExchangePng.Embed(image,chart.DrawingOnly().Portable(true,"Compass"));
+            var file=ExchangePng.Decode(png);
+            Check(file.Obj("data").Count==1 && !SimpleJson.Stringify(file).Contains("private note"),"drawing leaked chart data");
+            var imported=ChartData.ReadPortable(file,true);
+            Check(imported.Art.Count==2 && imported.Art[0].Pressures.Count==2 && Math.Abs(imported.Art[0].Lon)<2,"stroke data or origin");
+            var target=new ChartData();
+            target.PlaceDrawing(imported,"Compass",12,10,2);
+            Check(target.Art[0].Id!="s0" && target.Art[0].GroupId==target.Art[1].GroupId && target.Art[0].Points[2]==2,"placement");
+            Check(target.Undo() && target.Art.Count==0 && target.Redo(),"placement undo");
+            png[png.Length-17]^=1;
+            try { ExchangePng.Decode(png); Check(false,"bad CRC accepted"); } catch (System.IO.InvalidDataException) {}
+            var whole=ExchangePng.Decode(ExchangePng.Embed(image,chart.Portable(false,"Map")));
+            var copy=ChartData.ReadPortable(whole,false);
+            Check(copy.Notes.Count==1 && copy.Art.Count==3 && !copy.FollowLive && copy.FollowStartOffset==0 && !copy.Extra.ContainsKey("gameRef"),"chart portability");
+            target.FollowLive=true; target.FollowStartOffset=12; target.ViewLat=22; target.Layers["notes"]=false;
+            target.ImportChart(copy);
+            Check(target.Art.Count==3 && !target.FollowLive && target.Layer("notes"),"replace");
+            Check(target.Undo() && target.Art.Count==2 && target.FollowLive && target.FollowStartOffset==12 && target.ViewLat==22 && !target.Layer("notes"),"replacement undo");
+            Check(target.Redo() && target.Art.Count==3 && !target.FollowLive,"replacement redo");
+            var point = new Dictionary<string,object> { ["id"]="same", ["lat"]=1, ["lon"]=2 };
+            whole.Obj("data")["route"] = new List<object> { point,point };
+            try { ChartData.ReadPortable(whole,false); Check(false,"duplicate waypoint accepted"); }
+            catch (System.IO.InvalidDataException) {}
         }
 
         private static void ArtRoundTrip()

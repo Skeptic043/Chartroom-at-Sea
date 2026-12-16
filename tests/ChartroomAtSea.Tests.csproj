@@ -11,6 +11,7 @@
 
   <!-- The plugin's game-independent logic, shared rather than copied. -->
   <ItemGroup>
+    <Compile Include="..\src\Exchange.cs" />
     <Compile Include="..\src\ChartArt.cs" Link="Shared\ChartArt.cs" />
     <Compile Include="..\src\ImageDecoder.cs" Link="Shared\ImageDecoder.cs" />
     <Compile Include="..\src\ChartVoyage.cs" Link="Shared\ChartVoyage.cs" />

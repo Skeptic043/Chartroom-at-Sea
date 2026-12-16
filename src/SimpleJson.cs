@@ -67,13 +67,14 @@ namespace ChartroomAtSea
         public static List<object> Arr(this Dictionary<string, object> obj, string key) =>
             obj != null && obj.TryGetValue(key, out object v) ? v as List<object> : null;
 
-        private static object ReadValue(string s, ref int i)
+        private static object ReadValue(string s, ref int i, int depth = 0)
         {
+            if (depth > 64) throw new FormatException("JSON too deeply nested.");
             SkipWhitespace(s, ref i);
             if (i >= s.Length) throw new FormatException("Unexpected end of JSON.");
             char c = s[i];
-            if (c == '{') return ReadObject(s, ref i);
-            if (c == '[') return ReadArray(s, ref i);
+            if (c == '{') return ReadObject(s, ref i, depth + 1);
+            if (c == '[') return ReadArray(s, ref i, depth + 1);
             if (c == '"') return ReadString(s, ref i);
             if (c == 't' && Match(s, ref i, "true")) return true;
             if (c == 'f' && Match(s, ref i, "false")) return false;
@@ -82,7 +83,7 @@ namespace ChartroomAtSea
             throw new FormatException("Unexpected JSON character '" + c + "' at " + i);
         }
 
-        private static Dictionary<string, object> ReadObject(string s, ref int i)
+        private static Dictionary<string, object> ReadObject(string s, ref int i, int depth)
         {
             i++; // '{'
             var dict = new Dictionary<string, object>(StringComparer.Ordinal);
@@ -96,7 +97,7 @@ namespace ChartroomAtSea
                 SkipWhitespace(s, ref i);
                 if (i >= s.Length || s[i] != ':') throw new FormatException("Expected ':' at " + i);
                 i++;
-                dict[key] = ReadValue(s, ref i);
+                dict[key] = ReadValue(s, ref i, depth);
                 SkipWhitespace(s, ref i);
                 if (i >= s.Length) throw new FormatException("Unterminated object.");
                 if (s[i] == '}') { i++; return dict; }
@@ -105,7 +106,7 @@ namespace ChartroomAtSea
             }
         }
 
-        private static List<object> ReadArray(string s, ref int i)
+        private static List<object> ReadArray(string s, ref int i, int depth)
         {
             i++; // '['
             var list = new List<object>();
@@ -113,7 +114,7 @@ namespace ChartroomAtSea
             if (i < s.Length && s[i] == ']') { i++; return list; }
             while (true)
             {
-                list.Add(ReadValue(s, ref i));
+                list.Add(ReadValue(s, ref i, depth));
                 SkipWhitespace(s, ref i);
                 if (i >= s.Length) throw new FormatException("Unterminated array.");
                 if (s[i] == ']') { i++; return list; }

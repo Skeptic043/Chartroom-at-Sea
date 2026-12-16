@@ -11,7 +11,7 @@ namespace ChartroomAtSea
     {
         public const string Guid = "com.skeptic043.sailwind.chartroomatsea";
         public const string Name = "Chartroom at Sea";
-        public const string Version = "0.5.3";
+        public const string Version = "0.5.5";
 
         internal static ManualLogSource Log;
         // Sailwind plays one game per launch (quitting exits the game). A new game starts with no charts; loading

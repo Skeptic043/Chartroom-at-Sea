@@ -51,7 +51,7 @@ namespace ChartroomAtSea
         /// Draws the chart. While it is open (ui is given) the menus and panels show as the player left them;
         /// otherwise the map takes the whole sheet, which is what anyone glancing at the parchment wants to see.
         /// </summary>
-        public static void Render(RenderTexture target, ChartData chart, ChartUiState ui)
+        public static void Render(RenderTexture target, ChartData chart, ChartUiState ui, bool strokesOnly = false)
         {
             EnsureStage();
             mapTextsUsed = uiTextsUsed = 0;
@@ -61,8 +61,8 @@ namespace ChartroomAtSea
             var fills = new MeshBuilder();
             pendingLabels.Clear();
             labelBoxes.Clear();
-            if (chart.Layer("grid")) DrawGrid(fills, chart, map);
-            DrawMapIslands(fills, chart, map);
+            if (!strokesOnly && chart.Layer("grid")) DrawGrid(fills, chart, map);
+            if (!strokesOnly) DrawMapIslands(fills, chart, map);
             BeginArt();
             if (chart.Layer("artwork") && chart.Art.Exists(a => !a.IsStroke))
             {
@@ -75,6 +75,11 @@ namespace ChartroomAtSea
             if (chart.Layer("drawings"))
                 foreach (var art in chart.Art)
                     if (art.IsStroke) DrawStroke(fills, chart, map, art, chart.IsSelected(art.Id));
+            if (ui?.Placement != null && ui.HoverX.HasValue && ui.HoverY.HasValue)
+            {
+                chart.ToWorld(map,ui.HoverX.Value,ui.HoverY.Value,out double lon,out double lat);
+                foreach (var p in ui.Placement.Positioned(lon,lat,ui.PlacementScale)) DrawStroke(fills,chart,map,p,false);
+            }
             if (ui?.Draft != null) DrawStroke(fills, chart, map, ui.Draft, false);
             // Desktop's drawing order: areas and searches under winds and routes, places and notes on top.
             foreach (var feature in chart.Features)
@@ -134,7 +139,7 @@ namespace ChartroomAtSea
 
             var under = new MeshBuilder();
             var over = new MeshBuilder();
-            under.Frame(map, 3, Color(Ink.Line));
+            if (!strokesOnly) under.Frame(map, 3, Color(Ink.Line));
             if (ui != null)
                 foreach (var element in SheetLayout.Build(chart, ui))
                     DrawElement(element, element.Overlay ? over : under);
@@ -185,7 +190,7 @@ namespace ChartroomAtSea
                     break;
                 case SheetElement.Kinds.Preview:
                     float pictureWidth = Mathf.Min(r.W, r.H * e.Preview.Width / e.Preview.Height);
-                    DrawImage(new ChartArt { Asset = e.Preview }, new Vector2(r.CenterX, r.CenterY), pictureWidth, true, false, mesh, e.Ink == Ink.Muted ? 0.55f : 1f);
+                    DrawImage(new ChartArt { Asset = e.Preview }, new Vector2(r.CenterX, r.CenterY), pictureWidth, true, false, mesh, e.Ink == Ink.Muted ? 0.55f : 1f, e.Overlay ? OverlayDepth - 0.5f : (float?)null);
                     break;
                 case SheetElement.Kinds.Fill:
                     mesh.Rect(r, Color(e.Ink));

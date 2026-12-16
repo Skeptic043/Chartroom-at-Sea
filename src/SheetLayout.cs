@@ -94,6 +94,14 @@ namespace ChartroomAtSea
         public DrStart DrPicked;
         // Voyage Recorder and comparison overlays.
         public bool CompareOpen;
+        public string FileMode, FileName, FileStatus;
+        public string[] Files = Array.Empty<string>();
+        public int FileScroll;
+        public bool Editable = true;
+        public ArtAsset FilePreview;
+        public byte[] FilePixels;
+        public ChartData FileContent, Placement;
+        public double PlacementScale = 1;
         public bool FollowConfirmOpen;
         public string[] VoyageFiles = Array.Empty<string>();
         public int CompareScroll;
@@ -198,6 +206,7 @@ namespace ChartroomAtSea
             NotePopout(list, chart, ui);
             if (ui.LibraryOpen) IslandLibrary(list, chart, ui);
             if (ui.BoatsOpen) BoatLibrary(list, chart, ui);
+            if (ui.FileMode != null) FileOverlay(list, ui);
             if (ui.CompareOpen) CompareOverlay(list, chart, ui);
             if (ui.FollowConfirmOpen) FollowConfirmOverlay(list, chart);
             if (ui.OpenMenu != null) MenuPopout(list, chart, ui);
@@ -207,7 +216,7 @@ namespace ChartroomAtSea
 
         // --- Menu bar: buttons that open small menus, as desktop's menu bar does, plus the two panel switches.
 
-        private static readonly string[] Menus = { "Edit", "View", "Voyage", "Sync", "Map" };
+        private static readonly string[] Menus = { "File", "Edit", "View", "Voyage", "Sync", "Map" };
 
         private static SheetRect MenuButton(int slot) => new SheetRect(Bar.X + slot * 124, Bar.Y, 116, BarHeight);
 
@@ -251,7 +260,17 @@ namespace ChartroomAtSea
             }
             switch (ui.OpenMenu)
             {
+                case "File":
+                    entries.Add(Entry("Import chart...", "files:Import chart"));
+                    entries.Add(Entry("Export chart...", "files:Export chart"));
+                    entries.Add(Entry("Import drawing...", "files:Import drawing"));
+                    entries.Add(Entry("Export drawing...", chart.SelectedStrokes().Count > 0 ? "files:Export drawing" : null));
+                    break;
                 case "Edit":
+                    var strokes = chart.SelectedStrokes();
+                    bool unlocked = !strokes.Exists(p => p.Locked);
+                    entries.Add(Entry("Group drawings", unlocked && strokes.Count > 1 ? "group" : null));
+                    entries.Add(Entry("Ungroup drawing", unlocked && strokes.Exists(p => p.GroupId != null) ? "ungroup" : null));
                     entries.Add(Entry("Undo", chart.CanUndo ? "undo" : null));
                     entries.Add(Entry("Redo", chart.CanRedo ? "redo" : null));
                     entries.Add(Entry("Lock selected", chart.Selection.Count > 0 ? "lock" : null));
@@ -344,13 +363,16 @@ namespace ChartroomAtSea
             return new SheetRect(panel.X, panel.Y + 8, panel.W, top - panel.Y - 8);
         }
 
+        private static string PlacementHint(ChartUiState ui) => ui.Placement == null ? ToolHint(ui.Tool) :
+            ui.FileStatus ?? "Scroll to resize. Click to place or right-click to cancel.";
+
         private static float ToolsBottom(ChartUiState ui)
         {
             var panel = Left;
             float w = panel.W - 36;
             float top = panel.Top - 16 - (TitleText * 1.3f + 10);
             top -= (Tools.Length + 1) / 2 * (ToolHeight + 8) + 4;
-            top -= Wrap(ToolHint(ui.Tool), w, HintText).Count * HintText * 1.25f + 8;
+            top -= Wrap(PlacementHint(ui), w, HintText).Count * HintText * 1.25f + 8;
             return top - 22;
         }
 
@@ -371,7 +393,7 @@ namespace ChartroomAtSea
                 if (i % 2 == 1 || i == Tools.Length - 1) top -= ToolHeight + 8;
             }
             top -= 4;
-            foreach (var line in Wrap(ToolHint(ui.Tool), w, HintText))
+            foreach (var line in Wrap(PlacementHint(ui), w, HintText))
             {
                 list.Add(Text(x, top, w, line, HintText, Ink.Muted));
                 top -= HintText * 1.25f;
@@ -823,6 +845,15 @@ namespace ChartroomAtSea
                 list.Add(Button(new SheetRect(x, top, w, ButtonHeight), title, action, on));
                 top -= 10;
             }
+            if (art.GroupId != null)
+            {
+                top = InspectorHeading(list, chart, x, top, w, "Drawing", chart.Art.FindAll(p => p.GroupId == art.GroupId).Count + " strokes", art.Locked);
+                top = LabelledField(list, ui, x, top, w, "Name", "drawing-name", art.Name);
+                if (!art.Locked) Action("Ungroup drawing", "ungroup");
+                Action("Export drawing...", "files:Export drawing");
+                return top;
+            }
+            if (art != ui.Pen && art.IsStroke && chart.SelectedStrokes().Count > 1) Action("Group drawings", "group");
             if (art == ui.Pen) Action(ui.Eraser ? "Eraser on - use pen" : "Erase strokes", "art:erase", ui.Eraser);
             else top = InspectorHeading(list, chart, x, top, w, "Selected", art.IsStroke ? "Stroke" : "Artwork", art.Locked);
             if (!art.IsStroke)
@@ -1129,7 +1160,7 @@ namespace ChartroomAtSea
                 case ChartMeasure _: return "Measure line";
                 case ChartWind w: return w.Label.Length > 0 ? w.Label : "Wind toward " + ChartGeometry.FormatDirection(w.Bearing);
                 case ChartSearch s: return s.Label.Length > 0 ? s.Label : "Search area";
-                case ChartArt a: return a.IsStroke ? "Stroke " + a.Color : a.Name.Length > 0 ? a.Name : "Artwork";
+                case ChartArt a: return a.GroupId != null ? a.Name : a.IsStroke ? "Stroke " + a.Color : a.Name.Length > 0 ? a.Name : "Artwork";
                 case ChartNote n:
                     if (n.Name.Length > 0) return n.Name;
                     string first = n.Text.Split('\n')[0].Trim();
@@ -1158,8 +1189,10 @@ namespace ChartroomAtSea
         /// <summary>Every item the list shows; a saved route stands for its own waypoints, and automatic track points stay off the list.</summary>
         private static IEnumerable<ChartItem> ListedItems(ChartData chart)
         {
+            var groups = new HashSet<string>();
             foreach (var item in chart.AllItems())
             {
+                if (item is ChartArt part && part.GroupId != null && !groups.Add(part.GroupId)) continue;
                 if (item is ChartRoutePoint point && !chart.Route.Contains(point)) continue;
                 if (item is ChartTrackPoint tp && !tp.IsManual) continue;
                 yield return item;
@@ -1385,6 +1418,50 @@ namespace ChartroomAtSea
         }
 
         // --- Voyage comparison overlay & floating Track key / Hotkeys overlays.
+
+        private static void FileOverlay(List<SheetElement> list, ChartUiState ui)
+        {
+            var box = new SheetRect(270, 170, 996, 986);
+            int start = list.Count;
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = box, Ink = Ink.Sheet });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = box, Ink = Ink.Line });
+            float x = box.X+30, w = box.W-60, top = box.Top-30;
+            bool drawing = ui.FileMode.EndsWith("drawing"), saving = ui.FileMode.StartsWith("Export");
+            string folder = drawing ? "Drawings" : "Charts";
+            list.Add(Text(x,top,w,ui.FileMode,TitleText,Ink.Text));
+            list.Add(Text(x,top-70,w,"BepInEx/config/ChartroomAtSea/" + folder,SmallText,Ink.Muted));
+            if (ui.FileContent == null && !saving)
+            {
+                ui.FileScroll = Math.Max(0,Math.Min(ui.FileScroll,ui.Files.Length-12));
+                for (int i=ui.FileScroll; i<Math.Min(ui.Files.Length,ui.FileScroll+12); i++)
+                    list.Add(Button(new SheetRect(x,top-194-(i-ui.FileScroll)*54,w,50),
+                        Fit(System.IO.Path.GetFileName(ui.Files[i]),w-32,SmallText),"file-pick:"+i));
+                if (ui.Files.Length == 0) list.Add(Text(x,top-160,w,"No PNG files found.",SmallText,Ink.Muted));
+                list.Add(Button(new SheetRect(x,box.Y+26,220,ButtonHeight),"Refresh","file-refresh"));
+            }
+            else if (ui.FileContent != null)
+            {
+                if (saving) list.Add(Field(ui,new SheetRect(x,top-196,w,ButtonHeight),"file-name",ui.FileName,false,"File name"));
+                else list.Add(Text(x,top-140,w,Fit(ui.FileName,w,SmallText),SmallText,Ink.Text));
+                if (ui.FilePreview != null) list.Add(new SheetElement { Kind = SheetElement.Kinds.Preview,
+                    Rect = new SheetRect(x+218,top-622,500,400), Preview = ui.FilePreview, Overlay = true });
+                if (saving)
+                {
+                    list.Add(Button(new SheetRect(x,top-700,w,ButtonHeight),ui.Editable ? "Editable PNG" : "Image only","file-toggle",ui.Editable));
+                    list.Add(Text(x,top-724,w,ui.Editable ? drawing ? "Only selected strokes are included." : "Includes hidden items, notes and voyage data." : "Image only. Cannot be reimported as editable data.",SmallText,Ink.Muted));
+                }
+                else
+                {
+                    list.Add(Text(x,top-658,w,drawing ? ui.FileContent.Art.Count+" strokes. Scroll to resize before placing." :
+                        ui.FileContent.Features.Count+" locations, "+ui.FileContent.Art.Count+" marks. Replaces this chart.",SmallText,Ink.Text));
+                    if (!drawing) list.Add(Text(x,top-718,w,"Live following will stop. You can undo the import.",SmallText,Ink.Muted));
+                }
+                list.Add(Button(new SheetRect(x,box.Y+26,320,ButtonHeight),saving ? "Export" : drawing ? "Place drawing" : "Replace chart","file-accept"));
+            }
+            list.Add(Text(x,box.Y+150,w,Fit(ui.FileStatus ?? "",w,SmallText),SmallText,Ink.Accent));
+            list.Add(Button(new SheetRect(box.Right-230,box.Y+26,200,ButtonHeight),"Close","file-close"));
+            for (int i=start; i<list.Count; i++) list[i].Overlay=true;
+        }
 
         private static void CompareOverlay(List<SheetElement> list, ChartData chart, ChartUiState ui)
         {

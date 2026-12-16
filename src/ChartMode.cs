@@ -95,6 +95,8 @@ namespace ChartroomAtSea
             // A note deleted or undone while open has no popout left to close.
             if (Ui.OpenNote != null && Current.Chart?.Item(Ui.OpenNote) == null) Ui.OpenNote = null;
             if (Ui.FocusedField != null) instance.CommitField();
+            else if (Ui.FileMode != null) CloseFiles();
+            else if (Ui.Placement != null) instance.SetTool("select");
             else if (Ui.Measuring) { Ui.Measuring = false; instance.pressButton = -1; }
             else if (Ui.OpenDropdown != null) Ui.OpenDropdown = null;
             else if (Ui.OpenMenu != null) Ui.OpenMenu = null;
@@ -263,7 +265,7 @@ namespace ChartroomAtSea
             else
             {
                 if (!justOpened && Plugin.ChartKey.Value.IsDown()) { End(); return; }
-                Shortcuts(chart);
+                if (Ui.FileMode == null) Shortcuts(chart);
             }
 
             var map = SheetLayout.Map(chart);
@@ -274,7 +276,9 @@ namespace ChartroomAtSea
             if (onSheet && Mathf.Abs(scroll) > 0.01f)
             {
                 int rows = scroll > 0 ? -2 : 2;
-                if (Ui.LibraryOpen && SheetLayout.LibraryList(chart).Contains(sheet.x, sheet.y)) Ui.LibraryScroll += rows;
+                if (Ui.FileMode != null) Ui.FileScroll += rows;
+                else if (Ui.Placement != null) Ui.PlacementScale = ChartData.Clamp(Ui.PlacementScale * System.Math.Pow(1.2,scroll),0.001,1000);
+                else if (Ui.LibraryOpen && SheetLayout.LibraryList(chart).Contains(sheet.x, sheet.y)) Ui.LibraryScroll += rows;
                 else if (Ui.BoatsOpen && SheetLayout.BoatList(chart).Contains(sheet.x, sheet.y)) Ui.BoatScroll += rows;
                 else if (chart.RightOpen && SheetLayout.ItemsList.Contains(sheet.x, sheet.y)) Ui.ItemsScroll += rows;
                 else if (chart.LeftOpen && Ui.Tool == "art" && Ui.ArtFiles.Length > 1 && SheetLayout.InspectorArea(Ui).Contains(sheet.x, sheet.y))
@@ -296,7 +300,7 @@ namespace ChartroomAtSea
                 chart.ToWorld(map, sheet.x, sheet.y, out Ui.MeasureEndLon, out Ui.MeasureEndLat);
                 dirty = true;
             }
-            if (Ui.Tool == "art" && Ui.Pending != null && onSheet && map.Contains(sheet.x, sheet.y) && !SheetLayout.OnInterface(elements, sheet.x, sheet.y))
+            if ((Ui.Placement != null || Ui.Tool == "art" && Ui.Pending != null) && onSheet && map.Contains(sheet.x, sheet.y) && !SheetLayout.OnInterface(elements, sheet.x, sheet.y))
             {
                 if (Ui.HoverX != sheet.x || Ui.HoverY != sheet.y) { Ui.HoverX = sheet.x; Ui.HoverY = sheet.y; dirty = true; }
             }
@@ -429,6 +433,7 @@ namespace ChartroomAtSea
         /// <summary>Changes tool, dropping anything the last tool had under way.</summary>
         private void SetTool(string tool)
         {
+            Ui.Placement = null;
             Ui.Tool = tool;
             Ui.Draft = Ui.Pending = null;
             Ui.ArtPrev = Ui.ArtNext = null;
@@ -471,6 +476,8 @@ namespace ChartroomAtSea
             if (field.StartsWith("art-")) return ArtValue(field, Ui.Tool == "draw" ? Ui.Pen : item as ChartArt);
             switch (field)
             {
+                case "file-name": return Ui.FileName;
+                case "drawing-name": return (item as ChartArt)?.Name;
                 case "search": return Ui.LibrarySearch;
                 case "items-search": return Ui.ItemsSearch;
                 case "boat-search": return Ui.BoatSearch;
@@ -532,6 +539,13 @@ namespace ChartroomAtSea
             if (chart != null) chart.MarkSyncedDirty();
             if (chart == null) return;
             string trimmed = text.Trim();
+            if (field == "file-name") { Ui.FileName = trimmed; return; }
+            if (field == "drawing-name" && chart.Item(fieldItemId) is ChartArt part && part.GroupId != null)
+            {
+                chart.Record();
+                foreach (var p in chart.Art) if (p.GroupId == part.GroupId) p.Name = trimmed.Length > 0 ? trimmed : "Drawing";
+                return;
+            }
             if (field.StartsWith("art-"))
             {
                 EditArt(chart, Ui.Tool == "draw" ? Ui.Pen : chart.Item(fieldItemId) as ChartArt, field, trimmed);
@@ -639,6 +653,7 @@ namespace ChartroomAtSea
             dirty = true;
             var hit = SheetLayout.Hit(elements, at.x, at.y);
             if (Ui.FocusedField != null && (button != 0 || hit == null || hit.Action != "field:" + Ui.FocusedField)) CommitField();
+            if (Ui.FileMode != null && (hit == null || !hit.Overlay)) return;
             if (Ui.OpenMenu != null && (button != 0 || hit == null || (!hit.Overlay && !(hit.Action ?? "").StartsWith("menu:"))))
             {
                 Ui.OpenMenu = null; // a click outside an open menu only closes it
@@ -670,6 +685,18 @@ namespace ChartroomAtSea
             pressTime = Time.unscaledTime;
             pressSheet = lastSheet = at;
             pressOpens = null;
+            if (Ui.Placement != null && button != 2)
+            {
+                pressButton = -1;
+                if (button == 0)
+                {
+                    chart.ToWorld(map, at.x, at.y, out double placeLon, out double placeLat);
+                    try { chart.PlaceDrawing(Ui.Placement, Ui.FileName, placeLon, placeLat, Ui.PlacementScale); }
+                    catch (System.IO.InvalidDataException error) { Ui.FileStatus = error.Message; return; }
+                }
+                SetTool("select");
+                return;
+            }
             if (button == 1 && Ui.Tool == "art" && Ui.Pending != null)
             {
                 Ui.Pending = null;
@@ -1007,7 +1034,7 @@ namespace ChartroomAtSea
             }
             if (drag == Drag.Marquee && dragging)
                 foreach (var item in chart.ItemsIn(map, pressSheet.x, pressSheet.y, lastSheet.x, lastSheet.y))
-                    if (!chart.IsSelected(item.Id)) chart.Selection.Add(item.Id);
+                    if (!chart.IsSelected(item.Id)) chart.Select(item.Id,true);
             // A search dragged on its own snaps its origin to a mark, waypoint or line and ties to it, as on desktop.
             if (drag == Drag.Move && dragging && chart.Selection.Count == 1 && chart.PrimaryItem is ChartSearch lone && !lone.Locked)
             {
@@ -1059,6 +1086,11 @@ namespace ChartroomAtSea
             var target = SheetLayout.LibraryTarget(chart);
             switch (verb)
             {
+                case "group": chart.GroupDrawing(false); break;
+                case "ungroup": chart.GroupDrawing(true); break;
+                case "files": case "file-pick": case "file-refresh": case "file-accept": case "file-close": case "file-toggle":
+                    FileAction(chart,verb,arg);
+                    break;
                 case "menu":
                     Ui.OpenMenu = Ui.OpenMenu == arg ? null : arg;
                     if (Ui.OpenMenu != null) Ui.LibraryOpen = Ui.BoatsOpen = Ui.CompareOpen = Ui.FollowConfirmOpen = false; // a library would show through the menu

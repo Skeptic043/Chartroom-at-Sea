@@ -1,6 +1,6 @@
 {
   "name": "Chartroom_at_Sea",
-  "version_number": "0.5.3",
+  "version_number": "0.5.5",
   "website_url": "https://github.com/Skeptic043/Chartroom-at-Sea",
   "description": "Adds a fully functional custom chart for mapping, allowing you to chart your voyages on the sea.",
   "dependencies": [

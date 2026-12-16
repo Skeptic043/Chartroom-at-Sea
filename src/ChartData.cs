@@ -177,6 +177,7 @@ namespace ChartroomAtSea
             public List<ChartTrackPoint> Track;
             public List<ChartNavigatorFix> NavigatorFixes;
             public double DrPercent;
+            public ChartData Replacement;
         }
         private readonly List<State> undo = new List<State>(), redo = new List<State>();
 
@@ -282,7 +283,15 @@ namespace ChartroomAtSea
         {
             if (!additive) Selection.Clear();
             if (id == null) return;
-            if (additive && Selection.Remove(id)) return; // Shift-clicking a selected item takes it out again
+            bool remove = additive && Selection.Contains(id);
+            if (Item(id) is ChartArt stroke && stroke.GroupId != null)
+                foreach (var part in Art)
+                    if (part.GroupId == stroke.GroupId && part.Id != id)
+                    {
+                        Selection.Remove(part.Id);
+                        if (!remove) Selection.Add(part.Id);
+                    }
+            if (remove) { Selection.Remove(id); return; }
             Selection.Add(id);
         }
 
@@ -331,10 +340,12 @@ namespace ChartroomAtSea
         // --- Undo: every change to the chart's items is recorded first, so Undo puts the items back as they were.
 
         /// <summary>Call before changing items.</summary>
-        public void Record()
+        public void Record() => Record(Snapshot());
+
+        private void Record(State snapshot)
         {
             SyncVersion++;
-            undo.Add(Snapshot());
+            undo.Add(snapshot);
             if (undo.Count > UndoLimit) undo.RemoveAt(0);
             redo.Clear();
         }
@@ -347,8 +358,9 @@ namespace ChartroomAtSea
         /// <summary>Applies an outside live change (such as Voyage Recorder) to every undo/redo snapshot so Undo never erases live data.</summary>
         internal void ApplyToHistory(Action<State> mutate)
         {
-            foreach (var s in undo) mutate(s);
-            foreach (var s in redo) mutate(s);
+            // An imported parchment has independent history on each side of the replacement.
+            for (int i = undo.Count-1; i >= 0 && undo[i].Replacement == null; i--) mutate(undo[i]);
+            for (int i = redo.Count-1; i >= 0 && redo[i].Replacement == null; i--) mutate(redo[i]);
         }
 
         /// <summary>Replaces all synced chart content from <paramref name="source"/> while keeping local view, panels, and layers intact.</summary>
@@ -377,7 +389,7 @@ namespace ChartroomAtSea
             DrPercent = source.DrPercent;
             Extra = new Dictionary<string, object>(source.Extra);
             FollowAnchors();
-            Selection.RemoveAll(id => !Exists(id));
+            RefreshGroups();
             SyncVersion++;
         }
 
@@ -425,9 +437,14 @@ namespace ChartroomAtSea
         private bool Swap(List<State> from, List<State> to)
         {
             if (from.Count == 0) return false;
-            to.Add(Snapshot());
             var state = from[from.Count - 1];
+            to.Add(state.Replacement == null ? Snapshot() : new State { Replacement = FullSnapshot() });
             from.RemoveAt(from.Count - 1);
+            if (state.Replacement != null)
+            {
+                ReplaceContent(state.Replacement);
+                return true;
+            }
             Features = CloneAll(state.Features);
             Measure = (ChartMeasure)state.Measure?.Clone();
             Lines = CloneAll(state.Lines);
@@ -441,7 +458,7 @@ namespace ChartroomAtSea
             Track = CloneAll(state.Track);
             NavigatorFixes = CloneAll(state.NavigatorFixes);
             DrPercent = state.DrPercent;
-            Selection.RemoveAll(id => !Exists(id));
+            RefreshGroups();
             return true;
         }
 
@@ -645,6 +662,12 @@ namespace ChartroomAtSea
         public void MoveSelected(SheetRect map, double dx, double dy)
         {
             var moving = Moving();
+            foreach (var part in moving)
+                if (part is ChartArt stroke && stroke.GroupId != null)
+                {
+                    dx = Clamp(dx,(-180-part.Lon)*Zoom,(180-part.Lon)*Zoom);
+                    dy = Clamp(dy,(-90-part.Lat)*Zoom,(90-part.Lat)*Zoom);
+                }
             foreach (var item in moving)
             {
                 // A search moved with the mark it was drawn from simply follows it; moved alone, it lets go.
@@ -740,7 +763,7 @@ namespace ChartroomAtSea
         }
 
         /// <summary>Frames everything charted, as desktop's Fit chart data does.</summary>
-        public void Fit(SheetRect map)
+        public void Fit(SheetRect map, bool export = false)
         {
             double west = double.MaxValue, east = double.MinValue, south = double.MaxValue, north = double.MinValue;
             void Take(double lat, double lon)
@@ -750,7 +773,7 @@ namespace ChartroomAtSea
             }
             foreach (var item in AllItems())
             {
-                if (item is ChartSavedRoute) continue;
+                if (item is ChartSavedRoute || export && !Shown(item)) continue;
                 if (item is ChartNavigatorFix fix)
                 {
                     if (!Shown(fix)) continue;
@@ -765,7 +788,12 @@ namespace ChartroomAtSea
                 {
                     if (art.IsStroke)
                     {
-                        for (int i = 0; i < art.Points.Count; i += 2) Take(art.Lat + art.Points[i+1], art.Lon + art.Points[i]);
+                        double pad = export ? art.Width / art.BaseZoom : 0;
+                        for (int i = 0; i < art.Points.Count; i += 2)
+                        {
+                            double y = art.Lat + art.Points[i+1], x = art.Lon + art.Points[i];
+                            Take(y-pad, x-pad); Take(y+pad, x+pad);
+                        }
                     }
                     else if (!art.Fixed)
                     {
@@ -775,6 +803,12 @@ namespace ChartroomAtSea
                         Take(art.Lat-dy, art.Lon-dx);
                         Take(art.Lat+dy, art.Lon+dx);
                     }
+                }
+                if (export && item is ChartFeature feature && OutlineOf(feature) is IslandCatalog.Island outline)
+                {
+                    var radius = IslandCatalog.Size(outline);
+                    Take(feature.Lat-radius,feature.Lon-radius);
+                    Take(feature.Lat+radius,feature.Lon+radius);
                 }
                 if (item is ChartMeasure line) Take(line.EndLat, line.EndLon);
                 if (item is ChartSearch search) foreach (var p in ChartGeometry.SearchOutline(search)) Take(p.Lat, p.Lon);
@@ -787,10 +821,18 @@ namespace ChartroomAtSea
             foreach (var cmp in Comparisons)
                 if (cmp.Shown)
                     foreach (var p in cmp.Points) Take(p.Lat, p.Lon);
+            if (export)
+                foreach (var island in ChartMap.Islands(this))
+                {
+                    double radius = IslandCatalog.Size(island.Island);
+                    Take(island.Lat-radius,island.Lon-radius);
+                    Take(island.Lat+radius,island.Lon+radius);
+                }
             if (west > east) return;
             ViewLon = (west + east) / 2;
             ViewLat = (south + north) / 2;
             double spanX = Math.Max(east - west, 0.05), spanY = Math.Max(north - south, 0.05);
+            if (export) { Zoom = Math.Min(map.W / Math.Max(east-west, 0.0001), map.H / Math.Max(north-south, 0.0001)) * 0.8; return; }
             Zoom = Clamp(Math.Min(map.W / spanX, map.H / spanY) * 0.8, MinZoom, MaxZoom);
         }
 
@@ -1468,7 +1510,7 @@ namespace ChartroomAtSea
                 foreach (var f in Each(key))
                 {
                     var art = ChartArt.Read(f, key == "strokes", assets);
-                    if (art != null && Take(f, art, "points", "pressures", "assetId", "color", "width", "opacity", "baseZoom", "name", "style", "rotation", "fixed", "screenX", "screenY"))
+                    if (art != null && Take(f, art, "groupId", "points", "pressures", "assetId", "color", "width", "opacity", "baseZoom", "name", "style", "rotation", "fixed", "screenX", "screenY"))
                         chart.Art.Add(art);
                 }
             foreach (var f in Each("notes"))

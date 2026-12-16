@@ -34,6 +34,19 @@ To connect with [Voyage Recorder](https://github.com/Skeptic043/sailwind-voyage-
 
 [Desktop Chartroom](https://github.com/Skeptic043/sailwind-chartroom) can be synced with in order to edit your charts from the Chartroom desktop app or from paired devices. In game, open the chart's `Sync` menu and turn on `Sync with desktop app`, then connect to the chart in desktop Chartroom through its `Game Link` menu. 
 
+## Sharing charts and drawings
+
+The `File` menu saves and looks for PNGs in these folders under your active BepInEx profile.
+
+- Charts go in `BepInEx/config/ChartroomAtSea/Charts`
+- Drawings go in `BepInEx/config/ChartroomAtSea/Drawings`
+
+Put a shared PNG directly in the matching folder and choose `Import chart` or `Import drawing`. Use `Refresh` if the list is already open. Importing a chart replaces the contents of the open parchment and stops live following. You can undo the import.
+
+Select the strokes you want to share and choose `File` > `Export drawing`. The PNG contains only those strokes on a transparent background. Use `Edit` > `Group drawings` to move them together and `Ungroup drawing` to edit individual strokes again.
+
+Editable PNGs open in both Chartroom at Sea and desktop Chartroom. Send the original file, as some sites remove the editable data. A full editable chart includes hidden items, notes and voyage data. Choose `Image only` to share just the visible layers.
+
 ## Configuration
 
 Settings are in `BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg` after the first launch, or in game with [BepInEx Configuration Manager](https://github.com/BepInEx/BepInEx.ConfigurationManager).

@@ -37,6 +37,14 @@ The project embeds the six `assets/brushes/deevad-*.png` tips in the plugin DLL.
 
 The offline tests cover brush selection, hit testing and saved chart data. Check the texture atlas, colour, transparency and stroke previews in Sailwind.
 
+## Editable PNGs
+
+`src/Exchange.cs` handles drawing groups, placement, chart replacement and the PNG format shared with desktop Chartroom. Grouped strokes keep their own IDs and share a `groupId` and `name`. `src/FileTools.cs` handles the folder lists, previews, rendering and file operations.
+
+Editable PNGs carry version 1 UTF-8 JSON in a private `swCh` chunk before `IEND`. The fields are `version`, `kind`, `name` and `data`. For a drawing, `data` contains only the selected strokes relative to the drawing. The chart payload includes hidden items and embedded artwork. Image-only PNGs omit the chunk.
+
+The offline tests cover folder refresh, grouping, PNG checksums, drawing isolation and undo after replacing a chart. In Sailwind, check the preview and exported image with marks outside the starting view. Check transparency and brush edges on a drawing, then import the original file in desktop Chartroom and repeat in the other direction.
+
 ## Island library
 
 `src/IslandCatalog.generated.cs` is generated from desktop Chartroom's island library, so both apps offer the same islands. After Chartroom's islands change, regenerate it from a sibling `sailwind-chartroom` checkout (or pass its path):

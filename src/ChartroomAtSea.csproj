@@ -4,7 +4,7 @@
     <TargetFramework>netstandard2.0</TargetFramework>
     <AssemblyName>ChartroomAtSea</AssemblyName>
     <RootNamespace>ChartroomAtSea</RootNamespace>
-    <Version>0.5.3</Version>
+    <Version>0.5.5</Version>
     <Product>Chartroom at Sea</Product>
     <Description>Desktop Chartroom on a parchment in Sailwind.</Description>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>

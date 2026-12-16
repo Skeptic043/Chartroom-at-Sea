@@ -26,7 +26,7 @@ namespace ChartroomAtSea
                 for (int i = chart.Art.Count - 1; i >= 0; i--)
                 {
                     var a = chart.Art[i];
-                    if (!a.IsStroke || a.Locked || !a.Hit(lon, lat, chart.Zoom, Ui.EraserRadius * ChartData.SheetPerScreen)) continue;
+                    if (!a.IsStroke || a.GroupId != null || a.Locked || !a.Hit(lon, lat, chart.Zoom, Ui.EraserRadius * ChartData.SheetPerScreen)) continue;
                     chart.Select(a.Id, false);
                     chart.DeleteSelected();
                     break;
@@ -190,7 +190,7 @@ namespace ChartroomAtSea
             catch (Exception) { ui.ArtMessage = "Cannot read the artwork folder or picture."; }
         }
 
-        private static ArtAsset Import(byte[] bytes, int limit)
+        internal static ArtAsset Import(byte[] bytes, int limit)
         {
             if (!ArtAsset.CanImport(bytes)) return null;
             Texture2D source = null;

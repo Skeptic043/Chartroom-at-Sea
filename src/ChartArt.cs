@@ -94,6 +94,7 @@ namespace ChartroomAtSea
         public ArtAsset Asset;
         public IList<double> Points;
         public IList<double> Pressures;
+        public string GroupId;
         public string Name = "", Style = "original", Color = "#382718";
         public double Width = 3, Opacity = 100, BaseZoom = 30, Rotation;
         public double ScreenX = 0.5, ScreenY = 0.5;
@@ -192,6 +193,8 @@ namespace ChartroomAtSea
         {
             var art = new ChartArt
             {
+                GroupId = stroke ? f.Str("groupId") : null,
+                Name = f.Str("name", ""),
                 Width = ChartData.Clamp(f.Num("width") ?? 3, 1, stroke ? 40 : 2048),
                 BaseZoom = ChartData.Clamp(f.Num("baseZoom") ?? 30, 1, 100000),
                 Opacity = ChartData.Clamp(f.Num("opacity") ?? 100, 0, 100)
@@ -257,6 +260,7 @@ namespace ChartroomAtSea
                 item["baseZoom"] = a.BaseZoom; item["width"] = a.Width;
                 if (a.IsStroke)
                 {
+                    if (a.GroupId != null) { item["groupId"] = a.GroupId; item["name"] = a.Name; }
                     item["brush"] = a.Style;
                     item["points"] = a.Points;
                     if (a.Pressures != null && a.Pressures.Count * 2 == a.Points.Count)
