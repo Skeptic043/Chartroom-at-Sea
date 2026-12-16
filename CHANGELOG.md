@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.3
+
+### New
+- Added the `Show prompt when locked` setting in the config to hide the prompt on charts locked with a hammer
+
+### Changed
+- Charts locked with a hammer can now be opened with the `Chart key`
+
 ## 0.5.2
 
 ### New

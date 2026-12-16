@@ -42,6 +42,7 @@ Settings are in `BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg` afte
 | --- | --- | --- |
 | `Chart key` | `E` | Button used to sit at the chart |
 | `Right click tool` | `Measure` | The chart tool right click uses: `Measure`, `Add location`, `Select & pan`, `Add note`, `Encounter`, `Plot route`, `Rough area`, `Search area` or `Add wind` |
+| `Show prompt when locked` | On | Shows the prompt and highlight on a chart locked with a hammer |
 | `Compass points` | `16` | Under `Tools`, choose 8, 16 or 32 directions for `Search area` to snap to |
 | `Favourite brushes` | Empty | Under `Tools`, stores the brushes you pin in `Draw` |
 | `Picture folders` | Empty | Under `Artwork`, folders to choose pictures from separated by `\|` (subfolders included; PNG, JPEG, GIF, BMP everywhere; WebP on Windows only) |

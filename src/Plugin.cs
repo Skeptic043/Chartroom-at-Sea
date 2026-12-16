@@ -11,7 +11,7 @@ namespace ChartroomAtSea
     {
         public const string Guid = "com.skeptic043.sailwind.chartroomatsea";
         public const string Name = "Chartroom at Sea";
-        public const string Version = "0.5.2";
+        public const string Version = "0.5.3";
 
         internal static ManualLogSource Log;
         // Sailwind plays one game per launch (quitting exits the game). A new game starts with no charts; loading
@@ -22,6 +22,8 @@ namespace ChartroomAtSea
         internal static ConfigEntry<KeyboardShortcut> ChartKey;
         /// <summary>The chart tool right click uses, whichever tool is picked for left click.</summary>
         internal static ConfigEntry<string> RightClickTool;
+        /// <summary>Shows the prompt and highlight on a parchment nailed with a hammer. It opens either way.</summary>
+        internal static ConfigEntry<bool> LockedPrompt;
         internal static ConfigEntry<int> SearchPoints;
         internal static ConfigEntry<string> FavouriteBrushes;
         internal static ConfigEntry<string> PictureFolders;
@@ -57,6 +59,8 @@ namespace ChartroomAtSea
             RightClickTool = Config.Bind("Controls", "Right click tool", "Measure",
                 new ConfigDescription("The chart tool right click uses while the chart is open. Middle click always moves the chart.",
                     new AcceptableValueList<string>("Measure", "Add location", "Select & pan", "Add note", "Encounter", "Plot route", "Rough area", "Search area", "Add wind")));
+            LockedPrompt = Config.Bind("Controls", "Show prompt when locked", true,
+                "Shows the open chart prompt and highlight on a parchment locked with a hammer.");
             FavouriteBrushes = Config.Bind("Tools", "Favourite brushes", "",
                 "Brushes pinned in Draw. Use the favourite buttons on the parchment to change this list.");
             SearchPoints = Config.Bind("Tools", "Compass points", 16,
@@ -126,6 +130,8 @@ namespace ChartroomAtSea
             Patch(harmony, typeof(SaveLoadManager), "SaveModData", nameof(Patches.SaveModDataPrefix), prefix: true);
             Patch(harmony, typeof(StartMenu), "LateUpdate", nameof(Patches.StartMenuLateUpdatePrefix), prefix: true);
             Patch(harmony, typeof(InventoryHotkeys), "Update", nameof(Patches.InventoryHotkeysPrefix), prefix: true);
+            Patch(harmony, typeof(GoPointer), "DoRaycast", nameof(Patches.DoRaycastPostfix), prefix: false);
+            Patch(harmony, typeof(LookUI), "ShowLookText", nameof(Patches.ShowLookTextPostfix), prefix: false);
         }
 
         private static void RedrawAllParchments()
@@ -275,6 +281,11 @@ namespace ChartroomAtSea
 
             // The number keys swap inventory slots even with the cursor out; while a chart is open they are typing.
             internal static bool InventoryHotkeysPrefix() => !ChartMode.Current;
+
+            internal static void DoRaycastPostfix(GoPointer __instance) => Guard(() => ChartParchment.TargetLocked(__instance));
+
+            internal static void ShowLookTextPostfix(LookUI __instance, GoPointerButton button) =>
+                Guard(() => ChartParchment.ClearLockedControls(__instance, button));
 
             private static void Guard(Action action)
             {
