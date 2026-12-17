@@ -41,7 +41,7 @@ namespace ChartroomAtSea
         private float openedAt;
         private static int closedFrame = -1;
 
-        private enum Drag { None, Pan, Move, Marquee, Measure, Area, Search, Wind, Resize, Draw, ArtSize, ArtRotate, Opacity, Thickness }
+        private enum Drag { None, Pan, Move, Marquee, Measure, Area, Search, Wind, Resize, Draw, ArtSize, ArtRotate, Opacity, Thickness, ClimateDay }
         private SheetRect opacityTrack;
         private Drag drag;
         /// <summary>Where a press landed after snapping, and the mark or waypoint it snapped to.</summary>
@@ -95,6 +95,9 @@ namespace ChartroomAtSea
             // A note deleted or undone while open has no popout left to close.
             if (Ui.OpenNote != null && Current.Chart?.Item(Ui.OpenNote) == null) Ui.OpenNote = null;
             if (Ui.FocusedField != null) instance.CommitField();
+            else if (Ui.TutorialWelcome) { Ui.TutorialWelcome = false; MarkTutorialSeen(); }
+            else if (Ui.TutorialStep >= 0) { Ui.TutorialStep = -1; MarkTutorialSeen(); }
+            else if (Ui.ControlsOpen) Ui.ControlsOpen = false;
             else if (Ui.FileMode != null) CloseFiles();
             else if (Ui.Placement != null) instance.SetTool("select");
             else if (Ui.Measuring) { Ui.Measuring = false; instance.pressButton = -1; }
@@ -116,7 +119,13 @@ namespace ChartroomAtSea
         {
             Current = parchment;
             DesktopSync.NotifyActiveParchment(parchment.ItemId);
-            Ui = new ChartUiState { MapMenu = Plugin.MapMenu.Value, VoyageMenu = Plugin.VoyageMenu.Value };
+            Ui = new ChartUiState
+            {
+                MapMenu = Plugin.MapMenu.Value,
+                VoyageMenu = Plugin.VoyageMenu.Value,
+                ClimateColourblind = Plugin.ClimateWindsColourblind.Value,
+                TutorialWelcome = !Plugin.TutorialSeen.Value
+            };
             foreach (string id in Plugin.FavouriteBrushes.Value.Split(','))
                 if (Brush.Find(id) != null && !Ui.Favourites.Contains(id)) Ui.Favourites.Add(id);
             cam = nativeCam;
@@ -265,7 +274,21 @@ namespace ChartroomAtSea
             else
             {
                 if (!justOpened && Plugin.ChartKey.Value.IsDown()) { End(); return; }
-                if (Ui.FileMode == null) Shortcuts(chart);
+                if (Ui.TutorialStep >= 0)
+                {
+                    if (Input.GetKeyDown(KeyCode.RightArrow))
+                    {
+                        if (Ui.TutorialStep < SheetLayout.TutorialStepCount - 1) Ui.TutorialStep++;
+                        else { Ui.TutorialStep = -1; MarkTutorialSeen(); }
+                        dirty = true;
+                    }
+                    else if (Input.GetKeyDown(KeyCode.LeftArrow) && Ui.TutorialStep > 0)
+                    {
+                        Ui.TutorialStep--;
+                        dirty = true;
+                    }
+                }
+                if (Ui.FileMode == null && !Ui.TutorialWelcome) Shortcuts(chart);
             }
 
             var map = SheetLayout.Map(chart);
@@ -595,7 +618,7 @@ namespace ChartroomAtSea
                     if (item is ChartSearch heading) heading.Bearing = bearing;
                     return;
                 case "distance":
-                    if (item is ChartSearch far && ChartGeometry.TryParseNumber(trimmed, 0.1, 1e5, out double nm)) { chart.Record(); far.DistanceNm = nm; }
+                    if (item is ChartSearch far && ChartGeometry.TryParseNumber(trimmed, 0.1, ChartGeometry.MaxRangeNm, out double nm)) { chart.Record(); far.DistanceNm = nm; }
                     return;
                 case "spread":
                     if (item is ChartSearch wide && ChartGeometry.TryParseNumber(trimmed, 0, 90, out double spread)) { chart.Record(); wide.SpreadDeg = spread; }
@@ -653,7 +676,7 @@ namespace ChartroomAtSea
             dirty = true;
             var hit = SheetLayout.Hit(elements, at.x, at.y);
             if (Ui.FocusedField != null && (button != 0 || hit == null || hit.Action != "field:" + Ui.FocusedField)) CommitField();
-            if (Ui.FileMode != null && (hit == null || !hit.Overlay)) return;
+            if ((Ui.FileMode != null || Ui.TutorialWelcome || Ui.ControlsOpen) && (hit == null || !hit.Overlay)) return;
             if (Ui.OpenMenu != null && (button != 0 || hit == null || (!hit.Overlay && !(hit.Action ?? "").StartsWith("menu:"))))
             {
                 Ui.OpenMenu = null; // a click outside an open menu only closes it
@@ -664,13 +687,14 @@ namespace ChartroomAtSea
                 Ui.OpenDropdown = null; // as with menus, a click outside a drop-down only closes it
                 return;
             }
-            if (button == 0 && (hit?.Action == "opacity" || hit?.Action == "thickness"))
+            if (button == 0 && (hit?.Action == "opacity" || hit?.Action == "thickness" || hit?.Action == "climate-day"))
             {
                 opacityTrack = hit.Rect;
-                drag = hit.Action == "thickness" ? Drag.Thickness : Drag.Opacity;
+                drag = hit.Action == "thickness" ? Drag.Thickness : hit.Action == "climate-day" ? Drag.ClimateDay : Drag.Opacity;
                 pressButton = button;
                 dragging = false;
                 pressOpens = null;
+                if (drag == Drag.ClimateDay) SetClimateDayFromX(chart, at.x);
                 return;
             }
             if (hit != null) { if (button == 0 && hit.Action != null) Act(chart, map, hit.Action); return; }
@@ -950,6 +974,11 @@ namespace ChartroomAtSea
 
         private void DragTo(ChartData chart, SheetRect map, Vector2 at)
         {
+            if (drag == Drag.ClimateDay)
+            {
+                SetClimateDayFromX(chart, at.x);
+                return;
+            }
             if (drag == Drag.Opacity || drag == Drag.Thickness)
             {
                 var art = Ui.Tool == "draw" ? Ui.Pen : chart.PrimaryItem as ChartArt;
@@ -1254,6 +1283,46 @@ namespace ChartroomAtSea
                     Ui.DesktopSyncStatus = DesktopSync.StatusText(itemId);
                     return;
                 }
+                case "climate-latest":
+                    chart.ClimateDay = null;
+                    chart.MarkSyncedDirty();
+                    return;
+                case "climate-colourblind":
+                    Plugin.ClimateWindsColourblind.Value = !Plugin.ClimateWindsColourblind.Value;
+                    Ui.ClimateColourblind = Plugin.ClimateWindsColourblind.Value;
+                    return;
+                case "tutorial-start":
+                    Ui.OpenMenu = null;
+                    Ui.TutorialWelcome = false;
+                    Ui.ControlsOpen = false;
+                    Ui.LibraryOpen = Ui.BoatsOpen = Ui.CompareOpen = Ui.FollowConfirmOpen = false;
+                    Ui.TutorialStep = 0;
+                    return;
+                case "tutorial-dismiss":
+                    Ui.TutorialWelcome = false;
+                    MarkTutorialSeen();
+                    return;
+                case "tutorial-skip":
+                    Ui.TutorialStep = -1;
+                    MarkTutorialSeen();
+                    return;
+                case "tutorial-back":
+                    if (Ui.TutorialStep > 0) Ui.TutorialStep--;
+                    return;
+                case "tutorial-next":
+                    if (Ui.TutorialStep < SheetLayout.TutorialStepCount - 1) Ui.TutorialStep++;
+                    else { Ui.TutorialStep = -1; MarkTutorialSeen(); }
+                    return;
+                case "controls-open":
+                    Ui.OpenMenu = null;
+                    Ui.TutorialWelcome = false;
+                    Ui.TutorialStep = -1;
+                    Ui.LibraryOpen = Ui.BoatsOpen = Ui.CompareOpen = Ui.FollowConfirmOpen = false;
+                    Ui.ControlsOpen = true;
+                    return;
+                case "controls-close":
+                    Ui.ControlsOpen = false;
+                    return;
                 case "voyage-compare":
                     Ui.CompareOpen = true;
                     Ui.LibraryOpen = Ui.BoatsOpen = false;
@@ -1397,6 +1466,23 @@ namespace ChartroomAtSea
             Ui.DrPicked = null;
             Ui.DrHours = Ui.DrDay = Ui.DrTime = "";
             Ui.DrMessage = "Plotted a DR position after " + nm.ToString("0.0", CultureInfo.InvariantCulture) + " nm. The next one starts here.";
+        }
+
+        private void SetClimateDayFromX(ChartData chart, float x)
+        {
+            float frac = Mathf.Clamp01((x - opacityTrack.X - 8f) / Mathf.Max(1f, opacityTrack.W - 16f));
+            int year = ChartWinds.SettingsFor(chart).YearLength;
+            int day = Mathf.Clamp(Mathf.RoundToInt(frac * (year - 1)), 0, year - 1);
+            if (chart.ClimateDay == day) return;
+            chart.ClimateDay = day;
+            chart.MarkSyncedDirty();
+            dirty = true;
+        }
+
+        private static void MarkTutorialSeen()
+        {
+            if (Plugin.TutorialSeen != null && !Plugin.TutorialSeen.Value)
+                Plugin.TutorialSeen.Value = true;
         }
     }
 }

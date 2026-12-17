@@ -62,6 +62,10 @@ namespace ChartroomAtSea
             pendingLabels.Clear();
             labelBoxes.Clear();
             if (!strokesOnly && chart.Layer("grid")) DrawGrid(fills, chart, map);
+            if (!strokesOnly && ChartMap.Enabled && chart.Layer("tradeWinds"))
+                DrawTradeWinds(fills, chart, map, chart.Layer("expandedWinds"), chart.Layer("climateWinds") || ChartWinds.CustomWindsFlag(chart) == true);
+            if (!strokesOnly && ChartMap.Enabled && chart.Layer("climateWinds"))
+                DrawClimateWinds(fills, chart, map, ui?.ClimateColourblind ?? Plugin.ClimateWindsColourblind.Value);
             if (!strokesOnly) DrawMapIslands(fills, chart, map);
             BeginArt();
             if (chart.Layer("artwork") && chart.Art.Exists(a => !a.IsStroke))
@@ -213,7 +217,7 @@ namespace ChartroomAtSea
                 case SheetElement.Kinds.Button:
                     if (e.On) mesh.Rect(r, Color(Ink.Shade));
                     if (!e.Frameless) mesh.Frame(r, 2, Color(e.Action == null ? Ink.Disabled : Ink.Line));
-                    if (e.Action == "opacity")
+                    if (e.Action == "opacity" || e.Action == "climate-day")
                     {
                         mesh.Rect(new SheetRect(r.X + 8, r.CenterY - 2, r.W - 16, 4), Color(Ink.Muted));
                         mesh.Rect(new SheetRect(r.X + 2 + (r.W - 16)*e.Fraction, r.CenterY - 12, 12, 24), Color(Ink.Accent));
@@ -246,6 +250,9 @@ namespace ChartroomAtSea
                     mesh.Rect(r, Color(e.On ? Ink.Paper : Ink.Wash));
                     mesh.Frame(r, 2, Color(e.On ? Ink.Accent : Ink.Line));
                     DrawFieldText(e, overlay, mesh);
+                    break;
+                case SheetElement.Kinds.ClimateRamp:
+                    DrawClimateRamp(mesh, r, e.On);
                     break;
             }
         }
@@ -368,6 +375,133 @@ namespace ChartroomAtSea
         }
 
         /// <summary>The Map menu's islands under everything charted, their names giving way to every other label.</summary>
+        private static void DrawClimateRamp(MeshBuilder mesh, SheetRect r, bool colourblind)
+        {
+            const int slices = 24;
+            float sw = r.W / slices;
+            for (int i = 0; i < slices; i++)
+            {
+                float t = (i + 0.5f) / slices;
+                Color c;
+                if (colourblind)
+                {
+                    var ink = Color(Ink.Text);
+                    c = new Color(ink.r, ink.g, ink.b, 0.25f + 0.75f * t);
+                }
+                else
+                {
+                    var rgb = ChartWinds.RampRgb(t);
+                    c = new Color(rgb.R, rgb.G, rgb.B, 0.95f);
+                }
+                mesh.Rect(new SheetRect(r.X + i * sw, r.Y, sw + 0.5f, r.H), c);
+            }
+            mesh.Frame(r, 1.5f, Color(Ink.Line));
+        }
+
+        private static void DrawTradeWinds(MeshBuilder fills, ChartData chart, SheetRect map, bool borderExpander, bool skipClimateArea)
+        {
+            float spacing = 56f * S;
+            float arrowLen = 22f * S;
+            double step = 30;
+            foreach (double candidate in new[] { 1.0, 2.0, 5.0, 10.0, 20.0 })
+                if (candidate * chart.Zoom >= spacing) { step = candidate; break; }
+            chart.ToWorld(map, map.X, map.Top, out double minLon, out double maxLat);
+            chart.ToWorld(map, map.Right, map.Y, out double maxLon, out double minLat);
+            double firstLat = System.Math.Floor(minLat / step) * step + step / 2.0;
+            double firstLon = System.Math.Floor(minLon / step) * step + step / 2.0;
+            var latitudes = new List<double>();
+            for (double lat = firstLat; lat <= maxLat && lat < 90; lat += step) latitudes.Add(lat);
+            if (step > 2)
+            {
+                latitudes.RemoveAll(lat => lat >= 30 && lat <= 33);
+                if (31 >= minLat - step && 31 <= maxLat + step) latitudes.Add(31);
+            }
+            float half = arrowLen / 2f, head = 7f * S, wing = 4f * S, width = 1.5f * S;
+            for (double lon = firstLon; lon <= maxLon; lon += step)
+            {
+                foreach (double lat in latitudes)
+                {
+                    if (skipClimateArea && ChartWinds.InsideClimateBox(lat, lon)) continue;
+                    var wind = ChartWinds.TradeWindAt(lat, lon, borderExpander);
+                    if (!wind.HasValue) continue;
+                    var dir = new Vector2((float)wind.Value.East, (float)wind.Value.North);
+                    if (dir.sqrMagnitude < 1e-6f) continue;
+                    dir.Normalize();
+                    var perp = new Vector2(-dir.y, dir.x);
+                    var centre = At(chart, map, lon, lat);
+                    if (centre.x < map.X - arrowLen || centre.x > map.Right + arrowLen || centre.y < map.Y - arrowLen || centre.y > map.Top + arrowLen) continue;
+                    var c = TradeWindColor(wind.Value.Zone);
+                    c.a *= 0.55f;
+                    var tip = centre + dir * half;
+                    fills.Line(centre - dir * half, tip - dir * (head * 0.6f), width, c);
+                    fills.Quad(tip, tip - dir * head + perp * wing, tip - dir * (head * 0.75f), tip - dir * head - perp * wing, c);
+                }
+            }
+        }
+
+        private static Color TradeWindColor(string zone)
+        {
+            switch (zone)
+            {
+                case "alankh": return Highlight;
+                case "emerald": return TrackDayColor;
+                case "southEasterly": return RouteColor;
+                case "southWesterly": return Color(Ink.NoteBlue);
+                default: return WindColor;
+            }
+        }
+
+        private static void DrawClimateWinds(MeshBuilder fills, ChartData chart, SheetRect map, bool colourblind)
+        {
+            var settings = ChartWinds.SettingsFor(chart);
+            int day = ChartWinds.ClimateWindsDay(chart);
+            double strongest = ChartWinds.StrongestClimateWind(settings);
+            if (strongest < 1e-6) strongest = 1.0;
+            float spacing = 40f * S;
+            float maxArrow = 26f * S;
+            int step = 10;
+            foreach (int candidate in new[] { 1, 2, 5 })
+                if (candidate * chart.Zoom >= spacing) { step = candidate; break; }
+            float longest = Mathf.Min(maxArrow, (float)(step * chart.Zoom * 0.8));
+            int startLat = (int)System.Math.Ceiling((double)ChartWinds.MinLat / step) * step;
+            int startLon = (int)System.Math.Ceiling((double)ChartWinds.MinLon / step) * step;
+            for (int lat = startLat; lat <= ChartWinds.MaxLat; lat += step)
+            {
+                for (int lon = startLon; lon <= ChartWinds.MaxLon; lon += step)
+                {
+                    var wind = ChartWinds.ClimateWind(lat, lon, day, settings);
+                    if (!wind.HasValue) continue;
+                    double speed = System.Math.Sqrt(wind.Value.East * wind.Value.East + wind.Value.North * wind.Value.North);
+                    if (speed < 1e-6) continue;
+                    var centre = At(chart, map, lon, lat);
+                    if (centre.x < map.X - longest || centre.x > map.Right + longest || centre.y < map.Y - longest || centre.y > map.Top + longest) continue;
+                    float strength = (float)System.Math.Min(1.0, speed / strongest);
+                    Color c;
+                    float lineWidth;
+                    if (colourblind)
+                    {
+                        var ink = Color(Ink.Text);
+                        c = new Color(ink.r, ink.g, ink.b, 0.25f + 0.75f * strength);
+                        lineWidth = (1f + 1.6f * strength) * S;
+                    }
+                    else
+                    {
+                        var rgb = ChartWinds.RampRgb(strength);
+                        c = new Color(rgb.R, rgb.G, rgb.B, 0.95f);
+                        lineWidth = (1.4f + 0.8f * strength) * S;
+                    }
+                    float length = longest * (0.35f + 0.65f * strength);
+                    float half = length / 2f;
+                    float head = Mathf.Min((6f + 2f * strength) * S, length * 0.7f);
+                    var dir = new Vector2((float)(wind.Value.East / speed), (float)(wind.Value.North / speed));
+                    var perp = new Vector2(-dir.y, dir.x);
+                    var tip = centre + dir * half;
+                    if (length > head) fills.Line(centre - dir * half, tip - dir * (head * 0.6f), lineWidth, c);
+                    fills.Quad(tip, tip - dir * head + perp * (head * 0.6f), tip - dir * (head * 0.75f), tip - dir * head - perp * (head * 0.6f), c);
+                }
+            }
+        }
+
         private static void DrawMapIslands(MeshBuilder fills, ChartData chart, SheetRect map)
         {
             foreach (var placed in ChartMap.Islands(chart))
@@ -1264,6 +1398,7 @@ namespace ChartroomAtSea
                 case Ink.ToolGold: return new Color32(112, 76, 4, 255);
                 case Ink.ToolPurple: return new Color32(90, 48, 115, 255);
                 case Ink.ToolGrey: return new Color32(68, 69, 67, 255);
+                case Ink.Dim: return new Color(0.06f, 0.05f, 0.04f, 0.45f);
                 case Ink.Text: return InkColor;
                 // Secondary writing stays close to the main ink so it never fades into the parchment.
                 case Ink.Muted: return UnityEngine.Color.Lerp(InkColor, PanelColor, 0.14f);

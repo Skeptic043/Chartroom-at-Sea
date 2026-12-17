@@ -4,12 +4,12 @@ using System.Globalization;
 
 namespace ChartroomAtSea
 {
-    internal enum Ink { Wash, Shade, Line, Grid, GridFine, Text, Muted, Accent, Land, LandEdge, Town, Rock, Halo, Paper, LabelHalo, NoteRed, NoteBlue, NoteGreen, Disabled, Sheet, ToolGold, ToolPurple, ToolGrey }
+    internal enum Ink { Wash, Shade, Line, Grid, GridFine, Text, Muted, Accent, Land, LandEdge, Town, Rock, Halo, Paper, LabelHalo, NoteRed, NoteBlue, NoteGreen, Disabled, Sheet, ToolGold, ToolPurple, ToolGrey, Dim }
 
     /// <summary>Something drawn on the sheet: a filled box, a frame, a line of text, a button, a text box or a check box.</summary>
     internal sealed class SheetElement
     {
-        public enum Kinds { Fill, Frame, Text, Button, Field, Check, Boat, Preview, Swatch }
+        public enum Kinds { Fill, Frame, Text, Button, Field, Check, Boat, Preview, Swatch, ClimateRamp }
         public Kinds Kind;
         public ArtAsset Preview;
         public ChartArt Sample;
@@ -32,6 +32,8 @@ namespace ChartroomAtSea
         public string Placeholder;
         /// <summary>Drawn above the panels: menus, popouts and the libraries.</summary>
         public bool Overlay;
+        /// <summary>Visual-only overlay element (such as a tutorial dim backdrop) that lets clicks pass through.</summary>
+        public bool PassThrough;
         /// <summary>What clicking it does. Fields: "field:name". Null for a button that does nothing right now.</summary>
         public string Action;
     }
@@ -112,6 +114,11 @@ namespace ChartroomAtSea
         // Desktop Chartroom live sync state for this parchment.
         public bool DesktopSynced;
         public string DesktopSyncStatus = "Not connected";
+        // Climate winds key/slider and guided tutorial overlays.
+        public bool ClimateColourblind;
+        public bool TutorialWelcome;
+        public int TutorialStep = -1;
+        public bool ControlsOpen;
     }
 
     internal sealed class DrStart
@@ -201,6 +208,7 @@ namespace ChartroomAtSea
             if (chart.LeftOpen) ToolsPanel(list, chart, ui);
             if (chart.RightOpen) ItemsPanel(list, chart, ui);
             RouteSummary(list, chart, ui);
+            ClimateWindsOverlay(list, chart, ui);
             TrackKeyOverlay(list, chart, ui);
             HotkeysOverlay(list, chart, ui);
             NotePopout(list, chart, ui);
@@ -209,16 +217,22 @@ namespace ChartroomAtSea
             if (ui.FileMode != null) FileOverlay(list, ui);
             if (ui.CompareOpen) CompareOverlay(list, chart, ui);
             if (ui.FollowConfirmOpen) FollowConfirmOverlay(list, chart);
+            if (ui.ControlsOpen) ControlsOverlay(list, chart);
             if (ui.OpenMenu != null) MenuPopout(list, chart, ui);
             if (ui.OpenDropdown != null) DropdownPopout(list, chart, ui);
+            if (ui.TutorialWelcome) TutorialWelcomeOverlay(list, chart);
+            else if (ui.TutorialStep >= 0) TutorialStepOverlay(list, chart, ui);
             return list;
         }
 
         // --- Menu bar: buttons that open small menus, as desktop's menu bar does, plus the two panel switches.
 
-        private static readonly string[] Menus = { "File", "Edit", "View", "Voyage", "Sync", "Map" };
+        private static readonly string[] Menus = { "File", "Edit", "Sync", "View", "Voyage", "Map" };
 
         private static SheetRect MenuButton(int slot) => new SheetRect(Bar.X + slot * 124, Bar.Y, 116, BarHeight);
+        private static SheetRect HelpButton => new SheetRect(Bar.Right - 64, Bar.Y, 64, BarHeight);
+        private static SheetRect ItemsButton => new SheetRect(Bar.Right - 188, Bar.Y, 116, BarHeight);
+        private static SheetRect ToolsButton => new SheetRect(Bar.Right - 312, Bar.Y, 116, BarHeight);
 
         private static int MenuSlot(string menu, ChartUiState ui)
         {
@@ -240,16 +254,17 @@ namespace ChartroomAtSea
                 int slot = MenuSlot(menu, ui);
                 if (slot >= 0) list.Add(Button(MenuButton(slot), menu, "menu:" + menu, ui.OpenMenu == menu));
             }
-            list.Add(Button(new SheetRect(Bar.Right - 116, Bar.Y, 116, BarHeight), "Items", "toggle-right", chart.RightOpen));
-            list.Add(Button(new SheetRect(Bar.Right - 240, Bar.Y, 116, BarHeight), "Tools", "toggle-left", chart.LeftOpen));
+            list.Add(Button(ToolsButton, "Tools", "toggle-left", chart.LeftOpen));
+            list.Add(Button(ItemsButton, "Items", "toggle-right", chart.RightOpen));
+            list.Add(Button(HelpButton, "?", "menu:?", ui.OpenMenu == "?"));
         }
 
         private const float SubIndent = 30;
 
         private static void MenuPopout(List<SheetElement> list, ChartData chart, ChartUiState ui)
         {
-            int slot = MenuSlot(ui.OpenMenu, ui);
-            if (slot < 0) return;
+            int slot = ui.OpenMenu == "?" ? -1 : MenuSlot(ui.OpenMenu, ui);
+            if (ui.OpenMenu != "?" && slot < 0) return;
             var entries = new List<SheetElement>();
             var subEntries = new HashSet<SheetElement>();
             void Layer(string label, string layer, bool sub = false)
@@ -334,12 +349,20 @@ namespace ChartroomAtSea
                     // Only offered when this game has Terra Incognita islands to show.
                     if (ChartMap.TerraDetected) Layer("Terra Incognita islands", "terraIncognita");
                     else entries.Add(Check("Terra Incognita islands", null, false)); // drawn greyed, as it does nothing
+                    Layer("Trade winds", "tradeWinds");
+                    Layer("Border Expander winds", "expandedWinds", true);
+                    Layer("Climate winds", "climateWinds");
+                    break;
+                case "?":
+                    entries.Add(Entry("Tutorial", "tutorial-start"));
+                    entries.Add(Entry("Controls", "controls-open"));
                     break;
             }
-            float width = ui.OpenMenu == "Voyage" ? 450 : 380, top = Bar.Y - 6;
+            float width = ui.OpenMenu == "Voyage" ? 450 : ui.OpenMenu == "?" ? 250 : 380, top = Bar.Y - 6;
             float row = ui.OpenMenu == "View" ? Row * 0.80f : ui.OpenMenu == "Voyage" ? Row * 0.86f : Row;
             float height = entries.Count * row + 16;
-            var box = new SheetRect(MenuButton(slot).X, top - height, width, height);
+            float boxX = ui.OpenMenu == "?" ? Bar.Right - width : MenuButton(slot).X;
+            var box = new SheetRect(boxX, top - height, width, height);
             list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = box, Ink = Ink.Sheet, Overlay = true });
             list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = box, Ink = Ink.Line, Overlay = true });
             float y = top - 8;
@@ -1587,6 +1610,221 @@ namespace ChartroomAtSea
             for (int i = start; i < list.Count; i++) list[i].Overlay = true;
         }
 
+        private static void ClimateWindsOverlay(List<SheetElement> list, ChartData chart, ChartUiState ui)
+        {
+            if (!ChartMap.Enabled || !chart.Layer("climateWinds") || ui.LibraryOpen || ui.BoatsOpen || ui.CompareOpen || ui.FollowConfirmOpen || ui.FileMode != null) return;
+            var map = Map(chart);
+            var settings = ChartWinds.SettingsFor(chart);
+            int day = ChartWinds.ClimateWindsDay(chart);
+            var season = ChartWinds.SeasonAt(day, settings.YearLength);
+            bool customOff = ChartWinds.CustomWindsFlag(chart) == false;
+            string subtitle = "Day " + day + " · " + season.Label + " " + season.SeasonDay + "/" + season.SeasonLength + (customOff ? " (off)" : "");
+            float w = Math.Min(420, map.W - 28), h = 236;
+            var box = new SheetRect(map.Right - w - 14, map.Y + 14, w, h);
+            int start = list.Count;
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = box, Ink = Ink.Sheet });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = box, Ink = Ink.Line });
+            float x = box.X + 14, iw = w - 28, top = box.Top - 12;
+            float latestW = 110;
+            list.Add(Text(x, top, iw - latestW - 8, "Climate winds", SmallText, Ink.Text));
+            list.Add(Button(new SheetRect(box.Right - 14 - latestW, top - 38, latestW, 38), "Latest", chart.ClimateDay.HasValue ? "climate-latest" : null));
+            top -= 42;
+            list.Add(Text(x, top, iw, subtitle, HintText, Ink.Muted));
+            top -= 36;
+            var slider = Button(new SheetRect(x, top - 36, iw, 36), "", "climate-day");
+            slider.Fraction = settings.YearLength > 1 ? (float)day / (settings.YearLength - 1) : 0f;
+            list.Add(slider);
+            top -= 44;
+            list.Add(Check("Colourblind colours", "climate-colourblind", ui.ClimateColourblind, new SheetRect(x, top - 40, iw, 40)));
+            top -= 48;
+            float labelW = 74;
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(x, top - 28, labelW, 28), Text = "Calm", Size = HintText, Ink = Ink.Muted });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.ClimateRamp, Rect = new SheetRect(x + labelW + 6, top - 22, iw - labelW * 2 - 12, 16), On = ui.ClimateColourblind });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(box.Right - 14 - labelW, top - 28, labelW, 28), Text = "Strong", Size = HintText, Ink = Ink.Muted, Right = true });
+            for (int i = start; i < list.Count; i++) list[i].Overlay = true;
+        }
+
+        private static void ControlsOverlay(List<SheetElement> list, ChartData chart)
+        {
+            var rows = new (string Key, string Desc)[]
+            {
+                ("E (default)", "Open or put down the chart"),
+                ("Escape", "Step back (field, menu, overlay, tool, close)"),
+                ("Left / Middle drag", "Pan the chart (middle-click always pans)"),
+                ("Scroll wheel", "Zoom in/out"),
+                ("Right click", "Quick tool (measure by default, adjustable in config)"),
+                ("Double-click", "Add location while using Select & pan tool"),
+                ("Shift + click and drag", "Select multiple items"),
+                ("Click same spot", "Cycle through stacked items"),
+                ("Ctrl + Z", "Undo"),
+                ("Ctrl + Y", "Redo")
+            };
+            const string footer = "Other settings can be adjusted in the config file @ BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg or in game using BepInEx Configuration Manager.";
+            float w = Math.Min(980, Width - 2 * Margin - 40);
+            float iw = w - 48;
+            float rowH = 44;
+            var footerLines = Wrap(footer, iw, HintText);
+            float h = 92 + rows.Length * rowH + 22 + footerLines.Count * (HintText * 1.32f) + 28;
+            var box = new SheetRect((Width - w) / 2, (Height - h) / 2, w, h);
+            int start = list.Count;
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = box, Ink = Ink.Sheet });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = box, Ink = Ink.Line });
+            float x = box.X + 24, top = box.Top - 22;
+            list.Add(Text(x, top, iw - 120, "Chart controls", TitleText, Ink.Text));
+            list.Add(Button(new SheetRect(box.Right - 24 - 110, top - 46, 110, 46), "Close", "controls-close"));
+            top -= TitleText * 1.3f + 18;
+            float keyW = 290;
+            foreach (var r in rows)
+            {
+                float rowY = top - rowH;
+                list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(x, rowY, keyW, rowH - 9), Text = r.Key, Size = HintText, Ink = Ink.Text });
+                list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(x + keyW + 12, rowY, iw - keyW - 12, rowH), Text = r.Desc, Size = HintText, Ink = Ink.Muted, Right = true });
+                top -= rowH;
+            }
+            top -= 14;
+            foreach (var line in footerLines)
+            {
+                list.Add(Text(x, top, iw, line, HintText, Ink.Muted));
+                top -= HintText * 1.32f;
+            }
+            for (int i = start; i < list.Count; i++) list[i].Overlay = true;
+        }
+
+        public const int TutorialStepCount = 7;
+
+        private static readonly (string Title, string Body)[] TutorialSteps =
+        {
+            ("The chart canvas", "Drag to pan, scroll to zoom, and middle-click to pan with any tool. Right-click measures by default, and double-click adds a location. Hold Shift and drag to select several items at once, or click stacked items to cycle through them."),
+            ("Chart tools & inspector", "Pick a tool on the left to mark locations, measure distances, plot routes, and more. The selected item's details appear below."),
+            ("Routes and passage estimates", "Choose Plot route and click waypoints to see distance and estimated passage time."),
+            ("Chart items", "Everything on this chart is listed on the right. Search or filter the list, and click any item to inspect, hide or lock it."),
+            ("Sharing and desktop sync", "Use File to import or export editable chart and drawing PNGs. Use Sync to connect this chart live to desktop Chartroom."),
+            ("View, Voyage and Map", "Open View to toggle chart layers. The Voyage menu integrates with Voyage Recorder for live tracking. Map, when enabled in the BepInEx config, reveals island locations and trade winds."),
+            ("You're ready to chart", "Press the '?' button anytime to replay this tutorial or view Controls. Change your chart key, right-click tool, chart colors and enable the 'Map' menu in the config file at BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg or in game using BepInEx Configuration Manager.")
+        };
+
+        private static void TutorialWelcomeOverlay(List<SheetElement> list, ChartData chart)
+        {
+            float w = 680, h = 300;
+            var box = new SheetRect((Width - w) / 2, (Height - h) / 2, w, h);
+            int start = list.Count;
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = new SheetRect(0, 0, Width, Height), Ink = Ink.Dim });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = box, Ink = Ink.Sheet });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = box, Ink = Ink.Line });
+            float x = box.X + 26, iw = w - 52, top = box.Top - 24;
+            list.Add(Text(x, top, iw, "Welcome to Chartroom at Sea", TitleText, Ink.Text));
+            top -= TitleText * 1.3f + 14;
+            Lines(list, x, top, iw, new[]
+            {
+                "Would you like a short tutorial on the basics? You can replay it anytime using the '?' button."
+            }, SmallText, Ink.Muted);
+            float by = box.Y + 24, bw = 200;
+            list.Add(Button(new SheetRect(box.Right - 26 - bw, by, bw, ButtonHeight), "Start tutorial", "tutorial-start", on: true));
+            list.Add(Button(new SheetRect(box.Right - 26 - bw * 2 - 14, by, bw, ButtonHeight), "Not now", "tutorial-dismiss"));
+            for (int i = start; i < list.Count; i++) list[i].Overlay = true;
+        }
+
+        private static SheetRect TutorialTarget(int step, ChartData chart, ChartUiState ui)
+        {
+            switch (step)
+            {
+                case 0: return Map(chart);
+                case 1: return chart.LeftOpen ? Left : ToolsButton;
+                case 2:
+                    if (chart.LeftOpen) return new SheetRect(Left.X + 14, Left.Top - 16 - 5 * (ToolHeight + 8), Left.W - 28, ToolHeight * 2 + 12);
+                    return ToolsButton;
+                case 3: return chart.RightOpen ? Right : ItemsButton;
+                case 4:
+                    int syncSlot = MenuSlot("Sync", ui);
+                    var fRect = MenuButton(0);
+                    var sRect = syncSlot >= 0 ? MenuButton(syncSlot) : fRect;
+                    return new SheetRect(fRect.X, fRect.Y, sRect.Right - fRect.X, BarHeight);
+                case 5:
+                    int viewSlot = MenuSlot("View", ui);
+                    int endSlot = MenuSlot("Map", ui);
+                    if (endSlot < 0) endSlot = MenuSlot("Voyage", ui);
+                    if (endSlot < 0) endSlot = viewSlot;
+                    var vRect = MenuButton(Math.Max(0, viewSlot));
+                    var eRect = MenuButton(Math.Max(0, endSlot));
+                    return new SheetRect(vRect.X, vRect.Y, eRect.Right - vRect.X, BarHeight);
+                default:
+                    return HelpButton;
+            }
+        }
+
+        private static void TutorialStepOverlay(List<SheetElement> list, ChartData chart, ChartUiState ui)
+        {
+            int step = Math.Max(0, Math.Min(TutorialStepCount - 1, ui.TutorialStep));
+            var info = TutorialSteps[step];
+            var target = TutorialTarget(step, chart, ui);
+            float pad = step == 0 ? 0 : 8;
+            float sx = Math.Max(0, target.X - pad), sy = Math.Max(0, target.Y - pad);
+            float sr = Math.Min(Width, target.Right + pad), st = Math.Min(Height, target.Top + pad);
+            var spot = new SheetRect(sx, sy, sr - sx, st - sy);
+
+            int start = list.Count;
+            // Four translucent dim bands surrounding the spotlight cutout (pass-through so players can test controls).
+            if (st < Height) list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = new SheetRect(0, st, Width, Height - st), Ink = Ink.Dim, PassThrough = true });
+            if (sy > 0) list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = new SheetRect(0, 0, Width, sy), Ink = Ink.Dim, PassThrough = true });
+            if (sx > 0) list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = new SheetRect(0, sy, sx, st - sy), Ink = Ink.Dim, PassThrough = true });
+            if (sr < Width) list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = new SheetRect(sr, sy, Width - sr, st - sy), Ink = Ink.Dim, PassThrough = true });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = spot, Ink = Ink.Accent, PassThrough = true });
+
+            float cardW = 580;
+            float iw = cardW - 44;
+            var titleLines = Wrap(info.Title, iw, TitleText);
+            var wrapped = Wrap(info.Body, iw, HintText);
+            float cardH = 44 + titleLines.Count * (TitleText * 1.22f) + wrapped.Count * (HintText * 1.32f) + ButtonHeight + 58;
+            float cx = (Width - cardW) / 2, cy = (Height - cardH) / 2;
+            if (step == 0)
+            {
+                var map = Map(chart);
+                cx = map.CenterX - cardW / 2;
+                cy = map.CenterY - cardH / 2;
+            }
+            else if ((step == 1 || step == 2) && chart.LeftOpen)
+            {
+                cx = Left.Right + 24;
+                cy = Math.Min(Left.Top - cardH, target.Top - cardH);
+            }
+            else if (step == 3 && chart.RightOpen)
+            {
+                cx = Right.X - cardW - 24;
+                cy = Right.Top - cardH;
+            }
+            else
+            {
+                cx = target.Right - cardW;
+                if (cx < Margin) cx = target.X;
+                cy = target.Y - cardH - 22;
+            }
+            cx = Math.Max(Margin, Math.Min(Width - Margin - cardW, cx));
+            cy = Math.Max(Margin, Math.Min(Height - Margin - cardH, cy));
+            var card = new SheetRect(cx, cy, cardW, cardH);
+
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = card, Ink = Ink.Sheet });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = card, Ink = Ink.Accent });
+            float x = card.X + 22, top = card.Top - 16;
+            list.Add(Text(x, top, iw - 100, "Step " + (step + 1) + " of " + TutorialStepCount, HintText, Ink.Muted));
+            list.Add(Button(new SheetRect(card.Right - 22 - 92, top - 38, 92, 38), "Skip", "tutorial-skip"));
+            top -= 44;
+            foreach (var tLine in titleLines)
+            {
+                list.Add(Text(x, top, iw, tLine, TitleText, Ink.Text));
+                top -= TitleText * 1.22f;
+            }
+            top -= 6;
+            foreach (var line in wrapped)
+            {
+                list.Add(Text(x, top, iw, line, HintText, Ink.Muted));
+                top -= HintText * 1.32f;
+            }
+            float by = card.Y + 18, bw = 130;
+            list.Add(Button(new SheetRect(card.Right - 22 - bw, by, bw, ButtonHeight), step == TutorialStepCount - 1 ? "Done" : "Next", "tutorial-next", on: true));
+            list.Add(Button(new SheetRect(card.Right - 22 - bw * 2 - 12, by, bw, ButtonHeight), "Back", step > 0 ? "tutorial-back" : null));
+            for (int i = start; i < list.Count; i++) list[i].Overlay = true;
+        }
+
         // --- Helpers
 
         /// <summary>To the nearest hundredth of a degree; anything finer is more than a navigator would chart.</summary>
@@ -1783,7 +2021,7 @@ namespace ChartroomAtSea
             for (int i = elements.Count - 1; i >= 0; i--)
             {
                 var e = elements[i];
-                if (!e.Rect.Contains(x, y)) continue;
+                if (e.PassThrough || !e.Rect.Contains(x, y)) continue;
                 if (e.Kind == SheetElement.Kinds.Swatch || e.Kind == SheetElement.Kinds.Button || e.Kind == SheetElement.Kinds.Field || e.Kind == SheetElement.Kinds.Check) return e;
                 if (e.Overlay && e.Kind == SheetElement.Kinds.Fill) return null; // a menu's or the library's margin hides what lies under it
             }
@@ -1795,7 +2033,7 @@ namespace ChartroomAtSea
         {
             if (Bar.Contains(x, y)) return true;
             foreach (var e in elements)
-                if ((e.Kind == SheetElement.Kinds.Fill || e.Overlay) && e.Rect.Contains(x, y)) return true;
+                if (!e.PassThrough && (e.Kind == SheetElement.Kinds.Fill || e.Overlay) && e.Rect.Contains(x, y)) return true;
             return false;
         }
     }

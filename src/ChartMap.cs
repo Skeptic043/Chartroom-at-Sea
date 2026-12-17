@@ -35,7 +35,7 @@ namespace ChartroomAtSea
         public static Func<List<TerraRoot>> TerraRoots = () => new List<TerraRoot>();
 
         /// <summary>The Map menu's switches, by desktop's layer names. They all start off.</summary>
-        public static readonly string[] Layers = { "vanillaMap", "secretIslands", "modBottleneck", "modHuelva", "modTamarack", "terraIncognita" };
+        public static readonly string[] Layers = { "vanillaMap", "secretIslands", "modBottleneck", "modHuelva", "modTamarack", "terraIncognita", "tradeWinds", "expandedWinds", "climateWinds" };
 
         /// <summary>Whether the Map menu is on (Enable map menu); while it is off nothing is drawn, whatever a chart's switches say.</summary>
         public static bool Enabled;

@@ -11,7 +11,7 @@ namespace ChartroomAtSea
     {
         public const string Guid = "com.skeptic043.sailwind.chartroomatsea";
         public const string Name = "Chartroom at Sea";
-        public const string Version = "0.5.5";
+        public const string Version = "0.5.7";
 
         internal static ManualLogSource Log;
         // Sailwind plays one game per launch (quitting exits the game). A new game starts with no charts; loading
@@ -31,6 +31,10 @@ namespace ChartroomAtSea
         internal static ConfigEntry<bool> MapMenu;
         /// <summary>Shows the Voyage menu for Voyage Recorder tracks and voyage comparisons. On by default.</summary>
         internal static ConfigEntry<bool> VoyageMenu;
+        /// <summary>Uses ink strength instead of the colour ramp for the Climate winds layer.</summary>
+        internal static ConfigEntry<bool> ClimateWindsColourblind;
+        /// <summary>Whether the player has already seen or dismissed the first-run parchment tutorial prompt.</summary>
+        internal static ConfigEntry<bool> TutorialSeen;
         /// <summary>Optional realism toggles to hide coordinates, passage times, or distance readouts.</summary>
         internal static ConfigEntry<bool> HideCoordinates;
         internal static ConfigEntry<bool> HideTimeReadouts;
@@ -55,14 +59,14 @@ namespace ChartroomAtSea
         {
             Log = Logger;
             ChartKey = Config.Bind("Controls", "Chart key", new KeyboardShortcut(UnityEngine.KeyCode.E),
-                "Opens the chart of the parchment you are looking at, and puts it down again.");
+                "Opens the chart you are looking at, and puts it down again.");
             RightClickTool = Config.Bind("Controls", "Right click tool", "Measure",
                 new ConfigDescription("The chart tool right click uses while the chart is open. Middle click always moves the chart.",
                     new AcceptableValueList<string>("Measure", "Add location", "Select & pan", "Add note", "Encounter", "Plot route", "Rough area", "Search area", "Add wind")));
             LockedPrompt = Config.Bind("Controls", "Show prompt when locked", true,
-                "Shows the open chart prompt and highlight on a parchment locked with a hammer.");
+                "Shows the open chart prompt and highlight on a chart locked with a hammer.");
             FavouriteBrushes = Config.Bind("Tools", "Favourite brushes", "",
-                "Brushes pinned in Draw. Use the favourite buttons on the parchment to change this list.");
+                "Brushes pinned in Draw. Use the favourite buttons on the chart to change this list.");
             SearchPoints = Config.Bind("Tools", "Compass points", 16,
                 new ConfigDescription("Number of compass points Search area snaps to.", new AcceptableValueList<int>(8, 16, 32)));
             PictureFolders = Config.Bind("Artwork", "Picture folders", "",
@@ -71,6 +75,10 @@ namespace ChartroomAtSea
                 new ConfigDescription("Adds the Map menu to the chart which shows options to display real map locations", null, new ConfigurationManagerAttributes { Order = 100 }));
             VoyageMenu = Config.Bind("Chart", "Enable voyage menu", true,
                 new ConfigDescription("Shows the Voyage menu on the chart for Voyage Recorder tracks and voyage comparisons.", null, new ConfigurationManagerAttributes { Order = 99 }));
+            ClimateWindsColourblind = Config.Bind("Chart", "Climate winds colourblind", false,
+                new ConfigDescription("Draws Climate winds in ink opacity and thickness instead of the blue-to-red colour ramp.", null, new ConfigurationManagerAttributes { Order = 98 }));
+            TutorialSeen = Config.Bind("Chart", "Tutorial seen", false,
+                new ConfigDescription("Set once the first-run tutorial prompt has been seen or dismissed. Turn off to show the welcome prompt again on the next chart.", null, new ConfigurationManagerAttributes { Order = 97 }));
             HideCoordinates = Config.Bind("Chart", "Hide coordinates", false,
                 new ConfigDescription("Hides latitude and longitude coordinates on the grid and in inspectors.", null, new ConfigurationManagerAttributes { Order = 90 }));
             HideTimeReadouts = Config.Bind("Chart", "Hide time readouts", false,
@@ -78,9 +86,9 @@ namespace ChartroomAtSea
             HideDistances = Config.Bind("Chart", "Hide distances", false,
                 new ConfigDescription("Hides distance readouts (nm) on measure lines, kept lines, and routes.", null, new ConfigurationManagerAttributes { Order = 88 }));
             DesktopSyncEnabled = Config.Bind("Sync", "Sync with desktop Chartroom", true,
-                "Allows opted-in parchments to connect live to desktop Sailwind Chartroom on this PC (127.0.0.1). Turn on Connect to Sailwind under File > Game link in desktop Chartroom as well.");
+                "Allows opted-in charts to connect live to desktop Chartroom on this PC (127.0.0.1). Turn on Connect to Sailwind under File > Game link in desktop Chartroom as well.");
             DesktopSyncPort = Config.Bind("Sync", "Desktop Chartroom port", 47821,
-                "Local port used to connect to desktop Sailwind Chartroom (default 47821).");
+                "Local port used to connect to desktop Chartroom (default 47821).");
             HighlightColor = BindColor("Chart", "Highlight color", ChartRenderer.DefaultHighlight, "Changes highlight color", c => ChartRenderer.Highlight = c, order: 50);
             InkColor = BindColor("Chart", "Text and ink color", ChartRenderer.DefaultInk, "Color of chart text and general ink.", c => ChartRenderer.InkColor = c, order: 49);
             GridColor = BindColor("Chart", "Grid color", ChartRenderer.DefaultGrid, "Color of latitude and longitude grid lines.", c => ChartRenderer.GridColor = c, order: 48);
@@ -116,6 +124,11 @@ namespace ChartroomAtSea
                     ChartMode.Ui.VoyageMenu = VoyageMenu.Value;
                     if (!VoyageMenu.Value && ChartMode.Ui.OpenMenu == "Voyage") ChartMode.Ui.OpenMenu = null;
                 }
+                RedrawAllParchments();
+            };
+            ClimateWindsColourblind.SettingChanged += (_, __) =>
+            {
+                if (ChartMode.Ui != null) ChartMode.Ui.ClimateColourblind = ClimateWindsColourblind.Value;
                 RedrawAllParchments();
             };
             SheetLayout.HideCoordinates = HideCoordinates.Value;

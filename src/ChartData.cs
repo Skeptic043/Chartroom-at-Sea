@@ -151,6 +151,8 @@ namespace ChartroomAtSea
         public double DrPercent = 10;
         /// <summary>The route's planning speed (desktop's chart speedKn).</summary>
         public double SpeedKn = 6;
+        /// <summary>Day of the year chosen on the Climate winds slider; null follows the latest recorded day.</summary>
+        public int? ClimateDay;
         /// <summary>The View menu's layers, by desktop Chartroom's layer names; unknown ones are kept as they came.</summary>
         public readonly Dictionary<string, bool> Layers = DefaultLayers();
         /// <summary>Desktop's chart fields this mod does not use (tracks, kept lines, recording, ...), kept as they came.</summary>
@@ -1230,7 +1232,7 @@ namespace ChartroomAtSea
         private static readonly string[] ChartKeys =
         {
             "view", "layout", "layers", "features", "measures", "segments", "measureSpeedKn", "route", "savedRoutes", "winds",
-            "searches", "notes", "artwork", "imageAssets", "strokes", "drPositions", "drPercent", "speedKn",
+            "searches", "notes", "artwork", "imageAssets", "strokes", "drPositions", "drPercent", "speedKn", "climateDay",
             "track", "navigatorFixes", "visits", "comparisons", "dismissedNotes", "dismissedFixes", "recording", "compareStartId", "followLive"
         };
 
@@ -1304,6 +1306,7 @@ namespace ChartroomAtSea
             });
             json["measureSpeedKn"] = MeasureSpeedKn;
             json["speedKn"] = SpeedKn;
+            if (ClimateDay.HasValue) json["climateDay"] = ClimateDay.Value;
             json["route"] = Route.ConvertAll(RoutePointJson);
             json["savedRoutes"] = SavedRoutes.ConvertAll(r =>
             {
@@ -1384,6 +1387,8 @@ namespace ChartroomAtSea
             if (layers != null)
                 foreach (var pair in layers)
                     if (pair.Value is bool shown) chart.Layers[pair.Key] = shown;
+            double? climateDay = json.Num("climateDay");
+            if (climateDay.HasValue) chart.ClimateDay = (int)Math.Round(climateDay.Value);
 
             var ids = new HashSet<string>();
             bool Take<T>(Dictionary<string, object> f, T item, params string[] known) where T : ChartItem
@@ -1528,7 +1533,7 @@ namespace ChartroomAtSea
                 double? fromLat = from?.Num("lat") ?? f.Num("fromLat") ?? f.Num("lat"), fromLon = from?.Num("lon") ?? f.Num("fromLon") ?? f.Num("lon"), t = f.Num("t");
                 var position = new ChartDr
                 {
-                    T = t != null && t.Value >= 0 ? t : null, SigmaNm = Clamp(f.Num("sigmaNm") ?? 0, 0, 5000), Label = Text(f, "label", 100),
+                    T = t != null && t.Value >= 0 ? t : null, SigmaNm = Clamp(f.Num("sigmaNm") ?? 0, 0, ChartGeometry.MaxRangeNm), Label = Text(f, "label", 100),
                     Course = ChartGeometry.Normalize(f.Num("course") ?? 0), SpeedKn = Clamp(f.Num("speedKn") ?? 0, 0, 40),
                     Hours = Clamp(f.Num("hours") ?? 0, 0, 1000), Percent = Clamp(f.Num("percent") ?? 0, 0, 100),
                     CreatedAt = f.Str("createdAt", ""), FromLat = fromLat.Value, FromLon = fromLon.Value, FromLabel = from?.Str("label", "") ?? ""

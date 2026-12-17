@@ -28,6 +28,7 @@
     <Compile Include="..\src\ChartGeometry.cs" Link="Shared\ChartGeometry.cs" />
     <Compile Include="..\src\ChartIcons.cs" Link="Shared\ChartIcons.cs" />
     <Compile Include="..\src\ChartMap.cs" Link="Shared\ChartMap.cs" />
+    <Compile Include="..\src\ChartWinds.cs" Link="Shared\ChartWinds.cs" />
   </ItemGroup>
 
 </Project>

@@ -18,7 +18,7 @@ namespace ChartroomAtSea
     /// </summary>
     internal static class ChartGeometry
     {
-        public const double MaxRangeNm = 500;
+        public const double MaxRangeNm = 252000;
         public const double DefaultSpreadDeg = 11.25, DefaultTolerancePct = 10;
 
         public static double DistanceNm(GeoPoint a, GeoPoint b) =>

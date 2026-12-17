@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.7
+
+### New
+- Added the `?` menu in the top-right bar with an interactive `Tutorial` and a `Controls` quick-reference card, plus a one-time first-run welcome prompt (`Tutorial seen` in config)
+- Added `Trade winds`, `Border Expander winds`, and `Climate winds` to the `Map` menu, along with the `Climate winds` seasonal day slider, and strength key
+- Added a visual [guide](https://github.com/Skeptic043/Chartroom-at-Sea/blob/main/GUIDE.md) covering locations, measuring, routing, search areas, and dead reckoning
+
+### Fixed
+- Raised the `Rough area`, `Search area`, and dead reckoning uncertainty distance caps to `252,000 nm` so large areas no longer snap back to `500 nm`
+
 ## 0.5.5
 
 ### New

@@ -28,7 +28,7 @@ The charts are sold at the navigation vendors in the 3 capital cities as well as
 
 ![A sea chart for sale at the Dragon Cliffs navigation vendor](https://raw.githubusercontent.com/Skeptic043/Chartroom-at-Sea/main/assets/shop-dragon-cliffs.jpg)
 
-The chart is laid out with chart tools and the selected item's details on the left, chart items on the right, and other menus along the top. Double-click can be used to add a location, and various tools can be rebound to RMB in the config. Holding `Shift` and dragging allows you to select several items at once. Multiple items stacked on top of each other can be selected by clicking the same spot to cycle through them. Each chart saves independently, allowing multiple charts to be kept per save. 
+The chart is laid out with chart tools and the selected item's details on the left, chart items on the right, and other menus along the top (including `?` for the built-in `Tutorial` and `Controls` reference). See the [visual guide](https://github.com/Skeptic043/Chartroom-at-Sea/blob/main/GUIDE.md) for a quick walkthrough. Double-click can be used to add a location, and various tools can be rebound to RMB in the config. Holding `Shift` and dragging allows you to select several items at once. Multiple items stacked on top of each other can be selected by clicking the same spot to cycle through them. Each chart saves independently, allowing multiple charts to be kept per save. 
 
 To connect with [Voyage Recorder](https://github.com/Skeptic043/sailwind-voyage-recorder), open the `Voyage` menu and turn on `Follow live (Voyage Recorder)`. 
 
@@ -41,7 +41,7 @@ The `File` menu saves and looks for PNGs in these folders under your active BepI
 - Charts go in `BepInEx/config/ChartroomAtSea/Charts`
 - Drawings go in `BepInEx/config/ChartroomAtSea/Drawings`
 
-Put a shared PNG directly in the matching folder and choose `Import chart` or `Import drawing`. Use `Refresh` if the list is already open. Importing a chart replaces the contents of the open parchment and stops live following. You can undo the import.
+Put a shared PNG directly in the matching folder and choose `Import chart` or `Import drawing`. Use `Refresh` if the list is already open. Importing a chart replaces the contents of the open chart and stops live following. You can undo the import.
 
 Select the strokes you want to share and choose `File` > `Export drawing`. The PNG contains only those strokes on a transparent background. Use `Edit` > `Group drawings` to move them together and `Ungroup drawing` to edit individual strokes again.
 
@@ -59,8 +59,10 @@ Settings are in `BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg` afte
 | `Compass points` | `16` | Under `Tools`, choose 8, 16 or 32 directions for `Search area` to snap to |
 | `Favourite brushes` | Empty | Under `Tools`, stores the brushes you pin in `Draw` |
 | `Picture folders` | Empty | Under `Artwork`, folders to choose pictures from separated by `\|` (subfolders included; PNG, JPEG, GIF, BMP everywhere; WebP on Windows only) |
-| `Enable map menu` | Off | Adds the `Map` menu, which allows access to auto-detected vanilla, [Scrambled Seas](https://github.com/NANDbrew/scrambled-seas), and [Terra Incognita](https://github.com/FluffyJesus/Terra_Incognita) |
+| `Enable map menu` | Off | Adds the `Map` menu, which reveals auto-detected vanilla, [Scrambled Seas](https://github.com/NANDbrew/scrambled-seas), and [Terra Incognita](https://github.com/FluffyJesus/Terra_Incognita) islands, plus `Trade winds`, `Border Expander winds`, and `Climate winds` |
 | `Enable voyage menu` | On | Shows or hides the `Voyage` menu on the chart |
+| `Climate winds colourblind` | Off | Draws `Climate winds` in ink opacity and thickness instead of the blue-to-red colour ramp |
+| `Tutorial seen` | Off | Set once the first-run tutorial prompt has been seen or dismissed (turn off to show it again) |
 | `Highlight color` | Dark red | The colour of selected items on the chart |
 | `Text and ink color` | Dark ink | Color of chart text and general ink |
 | `Grid color` | Dark slate | Color of latitude and longitude grid lines |
@@ -75,8 +77,8 @@ Settings are in `BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg` afte
 | `Hide coordinates` | Off | Hides latitude and longitude coordinates on the grid and in inspectors |
 | `Hide time readouts` | Off | Hides estimated passage time readouts on measure lines, kept lines, and routes |
 | `Hide distances` | Off | Hides distance readouts (`nm`) on measure lines, kept lines, and routes while leaving bearings visible |
-| `Sync with desktop Chartroom` | On | Under `Sync`, allows opted-in charts to connect live to desktop Sailwind Chartroom on `127.0.0.1` |
-| `Desktop Chartroom port` | `47821` | Under `Sync`, local port used to connect to desktop Sailwind Chartroom |
+| `Sync with desktop Chartroom` | On | Under `Sync`, allows opted-in charts to connect live to desktop Chartroom on `127.0.0.1` |
+| `Desktop Chartroom port` | `47821` | Under `Sync`, local port used to connect to desktop Chartroom |
 
 ## Companion tools
 

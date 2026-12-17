@@ -63,6 +63,8 @@ namespace ChartroomAtSea.Tests
             Run("save gameId and per-parchment sync opt-in persist across reloads", GameIdAndSyncOptInPersist);
             Run("ChartSync diffs, applies desktop ops safely across undo, and fits the Sync menu", ChartSyncRoundTripAndUndoSafety);
             Run("realism toggles hide coordinates, time, and distance/bearing cleanly", RealismHideTogglesWork);
+            Run("Map winds and Climate winds panel compute and lay out cleanly", WindsAndClimatePanelWork);
+            Run("? menu, Controls card and spotlight tutorial fit and pass through clicks", QuestionMenuAndTutorialWork);
             Console.WriteLine(failures == 0 ? "All tests passed." : failures + " test(s) failed.");
             return failures == 0 ? 0 : 1;
         }
@@ -974,13 +976,13 @@ namespace ChartroomAtSea.Tests
             foreach (var e in voyageElements)
                 Check(e.Rect.X >= 0 && e.Rect.Right <= SheetLayout.Width && e.Rect.Y >= 0 && e.Rect.Top <= SheetLayout.Height, "Voyage menu element outside sheet");
 
-            var hiddenVoyageUi = new ChartUiState { VoyageMenu = false, OpenMenu = "Voyage" };
+            var hiddenVoyageUi = new ChartUiState { VoyageMenu = false, MapMenu = true, OpenMenu = "Voyage" };
             var hiddenVoyageElems = SheetLayout.Build(chart, hiddenVoyageUi);
             Check(!hiddenVoyageElems.Exists(e => e.Action == "menu:Voyage"), "Voyage menu button still shown when VoyageMenu is false");
             Check(!hiddenVoyageElems.Exists(e => e.Overlay && e.Action == "voyage-follow"), "Voyage menu popout still shown when VoyageMenu is false");
-            var syncBtn = hiddenVoyageElems.First(e => e.Action == "menu:Sync");
+            var mapBtn = hiddenVoyageElems.First(e => e.Action == "menu:Map");
             var viewBtn = hiddenVoyageElems.First(e => e.Action == "menu:View");
-            Check(syncBtn.Rect.X > viewBtn.Rect.X && syncBtn.Rect.X - viewBtn.Rect.X < 130, "Sync button did not compact into Voyage slot");
+            Check(mapBtn.Rect.X > viewBtn.Rect.X && mapBtn.Rect.X - viewBtn.Rect.X < 130, "Map button did not compact into Voyage slot");
 
             // Compare overlay, TrackInspector and FixInspector fit on the sheet.
             var compareUi = new ChartUiState { CompareOpen = true, CompareAlign = true, VoyageFiles = new[] { "run.voyage.json" } };
@@ -1268,6 +1270,88 @@ namespace ChartroomAtSea.Tests
                 SheetLayout.HideTimeReadouts = false;
                 SheetLayout.HideDistances = false;
             }
+        }
+
+        private static void WindsAndClimatePanelWork()
+        {
+            // Trade winds (vanilla and Border Expander).
+            var aestrin = ChartWinds.TradeWindAt(38, 0, false);
+            Check(aestrin.HasValue && aestrin.Value.Zone == "aestrin", "expected aestrin wind north of 33N");
+            Check(!ChartWinds.TradeWindAt(10, 0, false).HasValue, "vanilla should have no trade wind at 10N");
+            var south = ChartWinds.TradeWindAt(10, 0, true);
+            Check(south.HasValue && south.Value.Zone == "southEasterly", "Border Expander should have southEasterly wind at 10N");
+
+            // Climate winds model & seasons.
+            var settings = new ChartWinds.ClimateSettings { YearLength = 92, MaxWindSpeed = 22 };
+            Check(!ChartWinds.ClimateWind(10, 0, 0, settings).HasValue, "Climate wind should be null outside its box");
+            var cWind = ChartWinds.ClimateWind(36, 5, 0, settings);
+            Check(cWind.HasValue && (Math.Abs(cWind.Value.East) > 0.01 || Math.Abs(cWind.Value.North) > 0.01), "Climate wind missing inside box");
+            Check(ChartWinds.StrongestClimateWind(settings) > 1.0, "strongest Climate wind should be positive");
+            var winter = ChartWinds.SeasonAt(0, 92);
+            var summer = ChartWinds.SeasonAt(46, 92);
+            Check(winter.Label == "Winter" && winter.SeasonDay == 1 && winter.SeasonLength == 23, "unexpected 92-day winter start");
+            Check(summer.Label == "Summer" && summer.SeasonDay == 1, "unexpected 92-day summer start");
+            var spring365 = ChartWinds.SeasonAt(81, 365);
+            Check(spring365.Label == "Spring" && spring365.SeasonDay == 1, "unexpected 365-day spring start");
+
+            // climateDay round-trips through JSON and Map menu shows the wind layers.
+            var chart = new ChartData { ClimateDay = 52 };
+            chart.Layers["climateWinds"] = true;
+            var reloaded = ChartData.FromJson(chart.ToJson());
+            Check(reloaded.ClimateDay == 52, "ClimateDay did not round-trip");
+            Check(ChartWinds.ClimateWindsDay(reloaded) == 52, "ClimateWindsDay did not return explicit day");
+
+            bool prevEnabled = ChartMap.Enabled;
+            try
+            {
+                ChartMap.Enabled = true;
+                var mapMenu = SheetLayout.Build(reloaded, new ChartUiState { MapMenu = true, OpenMenu = "Map" });
+                Check(mapMenu.Exists(e => e.Action == "layer:tradeWinds"), "Trade winds missing from Map menu");
+                Check(mapMenu.Exists(e => e.Action == "layer:expandedWinds"), "Border Expander winds missing from Map menu");
+                Check(mapMenu.Exists(e => e.Action == "layer:climateWinds"), "Climate winds missing from Map menu");
+                Check(mapMenu.Exists(e => e.Action == "climate-day"), "Climate winds slider overlay missing");
+                Check(mapMenu.Exists(e => e.Kind == SheetElement.Kinds.ClimateRamp), "Climate winds key ramp missing");
+                foreach (var e in mapMenu)
+                    Check(e.Rect.X >= 0 && e.Rect.Y >= 0 && e.Rect.Right <= SheetLayout.Width && e.Rect.Top <= SheetLayout.Height, "Climate winds overlay overflowed sheet");
+            }
+            finally
+            {
+                ChartMap.Enabled = prevEnabled;
+            }
+        }
+
+        private static void QuestionMenuAndTutorialWork()
+        {
+            var chart = new ChartData();
+            var menu = SheetLayout.Build(chart, new ChartUiState { MapMenu = true, OpenMenu = "?" });
+            Check(menu.Exists(e => e.Action == "menu:?"), "? menu button missing");
+            Check(menu.Exists(e => e.Action == "tutorial-start"), "Tutorial entry missing from ? menu");
+            Check(menu.Exists(e => e.Action == "controls-open"), "Controls entry missing from ? menu");
+
+            var welcome = SheetLayout.Build(chart, new ChartUiState { TutorialWelcome = true });
+            Check(welcome.Exists(e => e.Action == "tutorial-start") && welcome.Exists(e => e.Action == "tutorial-dismiss"), "Welcome buttons missing");
+            foreach (var e in welcome)
+                Check(e.Rect.X >= 0 && e.Rect.Y >= 0 && e.Rect.Right <= SheetLayout.Width && e.Rect.Top <= SheetLayout.Height, "Welcome overlay overflowed sheet");
+
+            var controls = SheetLayout.Build(chart, new ChartUiState { ControlsOpen = true });
+            Check(controls.Exists(e => e.Action == "controls-close"), "Controls close button missing");
+            foreach (var e in controls)
+                Check(e.Rect.X >= 0 && e.Rect.Y >= 0 && e.Rect.Right <= SheetLayout.Width && e.Rect.Top <= SheetLayout.Height, "Controls overlay overflowed sheet");
+
+            for (int step = 0; step < SheetLayout.TutorialStepCount; step++)
+            {
+                var elems = SheetLayout.Build(chart, new ChartUiState { MapMenu = true, TutorialStep = step });
+                Check(elems.Exists(e => e.Action == "tutorial-next") && elems.Exists(e => e.Action == "tutorial-skip"), "Tutorial nav buttons missing on step " + step);
+                foreach (var e in elems)
+                    Check(e.Rect.X >= 0 && e.Rect.Y >= 0 && e.Rect.Right <= SheetLayout.Width && e.Rect.Top <= SheetLayout.Height, "Tutorial step " + step + " overflowed sheet");
+                // Dim backdrop must pass clicks through to underlying controls while the card itself still hits.
+                var nextBtn = elems.First(e => e.Action == "tutorial-next");
+                Check(SheetLayout.Hit(elems, nextBtn.Rect.CenterX, nextBtn.Rect.CenterY)?.Action == "tutorial-next", "Tutorial Next button did not hit on step " + step);
+            }
+            // On step 1 (Tools panel spotlighted), clicking the map's open area (under the dim band) must not be blocked by PassThrough.
+            var step1 = SheetLayout.Build(chart, new ChartUiState { TutorialStep = 1 });
+            var map = SheetLayout.Map(chart);
+            Check(!SheetLayout.OnInterface(step1, map.CenterX, map.Y + 40), "Tutorial dim backdrop blocked map clicks");
         }
     }
 }
