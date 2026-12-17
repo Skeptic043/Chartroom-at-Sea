@@ -4,7 +4,7 @@ using System.Globalization;
 
 namespace ChartroomAtSea
 {
-    internal enum Ink { Wash, Shade, Line, Grid, GridFine, Text, Muted, Accent, Land, LandEdge, Town, Rock, Halo, Paper, LabelHalo, NoteRed, NoteBlue, NoteGreen, Disabled, Sheet, ToolGold, ToolPurple, ToolGrey, Dim }
+    internal enum Ink { Wash, Shade, Line, Grid, GridFine, Text, Muted, Accent, Land, LandEdge, Town, Rock, Halo, Paper, LabelHalo, NoteRed, NoteBlue, NoteGreen, Disabled, Sheet, ChartPaper, ToolGold, ToolPurple, ToolGrey, Dim }
 
     /// <summary>Something drawn on the sheet: a filled box, a frame, a line of text, a button, a text box or a check box.</summary>
     internal sealed class SheetElement
@@ -32,6 +32,9 @@ namespace ChartroomAtSea
         public string Placeholder;
         /// <summary>Drawn above the panels: menus, popouts and the libraries.</summary>
         public bool Overlay;
+        /// <summary>Overlays: which one it belongs to, counted in drawing order, so a later overlay covers an
+        /// earlier one's text as well as its fill.</summary>
+        public int Tier;
         /// <summary>Visual-only overlay element (such as a tutorial dim backdrop) that lets clicks pass through.</summary>
         public bool PassThrough;
         /// <summary>What clicking it does. Fields: "field:name". Null for a button that does nothing right now.</summary>
@@ -113,6 +116,10 @@ namespace ChartroomAtSea
         public bool MarkingTrack;
         // Desktop Chartroom live sync state for this parchment.
         public bool DesktopSynced;
+        /// <summary>A game chart's own print: it stays in the game, so it has no Sync menu.</summary>
+        public bool PrintedChart;
+        /// <summary>The parchment's paper size, one of ChartStore.Sizes; 0 for a chart whose paper is the game's.</summary>
+        public float PaperSize;
         public string DesktopSyncStatus = "Not connected";
         // Climate winds key/slider and guided tutorial overlays.
         public bool ClimateColourblind;
@@ -139,8 +146,18 @@ namespace ChartroomAtSea
         public static bool HideTimeReadouts;
         public static bool HideDistances;
 
-        public const int Width = 1536, Height = 1326;
-        public const float Margin = 44, BarHeight = 58, Gap = 16, LeftWidth = 420, RightWidth = 300;
+        public const int NormalWidth = 1536, Height = 1326;
+
+        /// <summary>
+        /// The sheet's width: NormalWidth over the paper, and OpenWidth while a chart is open, so the panels sit
+        /// beside the map instead of over it.
+        /// </summary>
+        public static int Width = NormalWidth;
+
+        /// <summary>An open sheet, whose map with both panels out is as wide as it is tall: a game chart's square
+        /// print fits it snugly.</summary>
+        public static int OpenWidth => (int)Math.Ceiling(Margin + LeftWidth + Gap + (BodyTop - Margin) + Gap + RightWidth + Margin);
+        public const float Margin = 44, BarHeight = 58, Gap = 16, LeftWidth = 420, RightWidth = 360;
         public const float TitleText = 40, TextSize = 34, SmallText = 30, MapLabel = 34, GridLabel = 28, HintText = 27, ToolText = 27;
         public const float Row = 52, ButtonHeight = 56, ToolHeight = 50;
         private const float CharWidth = 0.46f; // average glyph width as a share of the text size
@@ -151,10 +168,23 @@ namespace ChartroomAtSea
         public static SheetRect Left => new SheetRect(Margin, Margin, LeftWidth, BodyTop - Margin);
         public static SheetRect Right => new SheetRect(Width - Margin - RightWidth, Margin, RightWidth, BodyTop - Margin);
 
+        /// <summary>The map on a closed chart, with no panels or menus: the whole sheet inside its margin.</summary>
+        public static SheetRect Closed => new SheetRect(Margin, Margin, Width - 2 * Margin, Height - 2 * Margin);
+
+        /// <summary>
+        /// A closed sheet's width. A game chart's closed sheet is square and covers its whole print, so whatever
+        /// the open chart let the player put on the print still shows on the paper.
+        /// </summary>
+        public static int ClosedWidth(ChartData chart) => chart.Print != null ? Height : NormalWidth;
+
+        /// <summary>The map on a closed chart: inside the margin on a sea chart, the whole print on a game chart.</summary>
+        public static SheetRect ClosedMap(ChartData chart) => chart.Print != null ? new SheetRect(0, 0, Width, Height) : Closed;
+
         public static SheetRect Map(ChartData chart)
         {
-            float left = chart.LeftOpen ? Left.Right + Gap : Margin;
-            float right = chart.RightOpen ? Right.X - Gap : Width - Margin;
+            // The map keeps its place between the panels; closing them clears the space beside it, without
+            // stretching the map off the paper.
+            float left = Left.Right + Gap, right = Right.X - Gap;
             return new SheetRect(left, Margin, right - left, BodyTop - Margin);
         }
 
@@ -207,21 +237,32 @@ namespace ChartroomAtSea
             MenuBar(list, chart, ui);
             if (chart.LeftOpen) ToolsPanel(list, chart, ui);
             if (chart.RightOpen) ItemsPanel(list, chart, ui);
-            RouteSummary(list, chart, ui);
-            ClimateWindsOverlay(list, chart, ui);
-            TrackKeyOverlay(list, chart, ui);
-            HotkeysOverlay(list, chart, ui);
-            NotePopout(list, chart, ui);
-            if (ui.LibraryOpen) IslandLibrary(list, chart, ui);
-            if (ui.BoatsOpen) BoatLibrary(list, chart, ui);
-            if (ui.FileMode != null) FileOverlay(list, ui);
-            if (ui.CompareOpen) CompareOverlay(list, chart, ui);
-            if (ui.FollowConfirmOpen) FollowConfirmOverlay(list, chart);
-            if (ui.ControlsOpen) ControlsOverlay(list, chart);
-            if (ui.OpenMenu != null) MenuPopout(list, chart, ui);
-            if (ui.OpenDropdown != null) DropdownPopout(list, chart, ui);
-            if (ui.TutorialWelcome) TutorialWelcomeOverlay(list, chart);
-            else if (ui.TutorialStep >= 0) TutorialStepOverlay(list, chart, ui);
+            int tier = 0;
+            // Each overlay lies on its own above the ones before it.
+            void Stack(Action build)
+            {
+                int start = list.Count;
+                build();
+                bool added = false;
+                for (int i = start; i < list.Count; i++)
+                    if (list[i].Overlay) { list[i].Tier = tier; added = true; }
+                if (added) tier++;
+            }
+            Stack(() => RouteSummary(list, chart, ui));
+            Stack(() => ClimateWindsOverlay(list, chart, ui));
+            Stack(() => TrackKeyOverlay(list, chart, ui));
+            Stack(() => HotkeysOverlay(list, chart, ui));
+            Stack(() => NotePopout(list, chart, ui));
+            if (ui.LibraryOpen) Stack(() => IslandLibrary(list, chart, ui));
+            if (ui.BoatsOpen) Stack(() => BoatLibrary(list, chart, ui));
+            if (ui.FileMode != null) Stack(() => FileOverlay(list, ui));
+            if (ui.CompareOpen) Stack(() => CompareOverlay(list, chart, ui));
+            if (ui.FollowConfirmOpen) Stack(() => FollowConfirmOverlay(list, chart));
+            if (ui.ControlsOpen) Stack(() => ControlsOverlay(list, chart));
+            if (ui.OpenMenu != null) Stack(() => MenuPopout(list, chart, ui));
+            if (ui.OpenDropdown != null) Stack(() => DropdownPopout(list, chart, ui));
+            if (ui.TutorialWelcome) Stack(() => TutorialWelcomeOverlay(list, chart));
+            else if (ui.TutorialStep >= 0) Stack(() => TutorialStepOverlay(list, chart, ui));
             return list;
         }
 
@@ -229,10 +270,13 @@ namespace ChartroomAtSea
 
         private static readonly string[] Menus = { "File", "Edit", "Sync", "View", "Voyage", "Map" };
 
-        private static SheetRect MenuButton(int slot) => new SheetRect(Bar.X + slot * 124, Bar.Y, 116, BarHeight);
-        private static SheetRect HelpButton => new SheetRect(Bar.Right - 64, Bar.Y, 64, BarHeight);
-        private static SheetRect ItemsButton => new SheetRect(Bar.Right - 188, Bar.Y, 116, BarHeight);
-        private static SheetRect ToolsButton => new SheetRect(Bar.Right - 312, Bar.Y, 116, BarHeight);
+        // The menus start over the map's left edge.
+        private static SheetRect MenuButton(int slot) => new SheetRect(Left.Right + Gap + slot * 124, Bar.Y, 116, BarHeight);
+        // The panel and help buttons end over the map's right edge, as the menus start over its left.
+        private static float BarEnd => Right.X - Gap;
+        private static SheetRect HelpButton => new SheetRect(BarEnd - 64, Bar.Y, 64, BarHeight);
+        private static SheetRect ItemsButton => new SheetRect(BarEnd - 136, Bar.Y, 64, BarHeight);
+        private static SheetRect ToolsButton => new SheetRect(BarEnd - 208, Bar.Y, 64, BarHeight);
 
         private static int MenuSlot(string menu, ChartUiState ui)
         {
@@ -240,6 +284,7 @@ namespace ChartroomAtSea
             foreach (var m in Menus)
             {
                 if (m == "Voyage" && !ui.VoyageMenu) continue;
+                if (m == "Sync" && ui.PrintedChart) continue;
                 if (m == "Map" && !ui.MapMenu) continue;
                 if (m == menu) return slot;
                 slot++;
@@ -249,14 +294,22 @@ namespace ChartroomAtSea
 
         private static void MenuBar(List<SheetElement> list, ChartData chart, ChartUiState ui)
         {
+            // The bar's buttons are filled in the chart's own paper colour, so they read over whatever lies behind
+            // the sheet without standing out from the paper.
+            void Bar(SheetRect rect, string text, string action, bool on)
+            {
+                list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = rect, Ink = Ink.ChartPaper });
+                list.Add(Button(rect, text, action, on));
+            }
             foreach (var menu in Menus)
             {
                 int slot = MenuSlot(menu, ui);
-                if (slot >= 0) list.Add(Button(MenuButton(slot), menu, "menu:" + menu, ui.OpenMenu == menu));
+                if (slot >= 0) Bar(MenuButton(slot), menu, "menu:" + menu, ui.OpenMenu == menu);
             }
-            list.Add(Button(ToolsButton, "Tools", "toggle-left", chart.LeftOpen));
-            list.Add(Button(ItemsButton, "Items", "toggle-right", chart.RightOpen));
-            list.Add(Button(HelpButton, "?", "menu:?", ui.OpenMenu == "?"));
+            // As on desktop, the panel buttons show which side's panel they open, without words.
+            Bar(ToolsButton, "", "toggle-left", chart.LeftOpen);
+            Bar(ItemsButton, "", "toggle-right", chart.RightOpen);
+            Bar(HelpButton, "?", "menu:?", ui.OpenMenu == "?");
         }
 
         private const float SubIndent = 30;
@@ -314,10 +367,13 @@ namespace ChartroomAtSea
                     Layer("Artwork", "artwork");
                     Layer("Drawings", "drawings");
                     Layer("Grid lines", "grid");
+                    Layer("Chart border", "chartBorder");
                     Layer("Chart labels", "labels");
                     Layer("Boat markers", "boats");
                     Layer("Island outlines", "islands");
-                    entries.Add(Entry("Fit chart data", chart.HasItems ? "fit" : null));
+                    entries.Add(Entry("Fit chart data", chart.HasItems && chart.Print == null ? "fit" : null));
+                    if (ui.PaperSize > 0)
+                        entries.Add(Entry("Paper size - " + (ui.PaperSize == 1f ? "Normal" : ui.PaperSize.ToString(CultureInfo.InvariantCulture) + "x"), "paper-size"));
                     break;
                 case "Voyage":
                     entries.Add(Check("Follow live (Voyage Recorder)", "voyage-follow", chart.FollowLive));
@@ -361,7 +417,7 @@ namespace ChartroomAtSea
             float width = ui.OpenMenu == "Voyage" ? 450 : ui.OpenMenu == "?" ? 250 : 380, top = Bar.Y - 6;
             float row = ui.OpenMenu == "View" ? Row * 0.80f : ui.OpenMenu == "Voyage" ? Row * 0.86f : Row;
             float height = entries.Count * row + 16;
-            float boxX = ui.OpenMenu == "?" ? Bar.Right - width : MenuButton(slot).X;
+            float boxX = ui.OpenMenu == "?" ? HelpButton.Right - width : MenuButton(slot).X;
             var box = new SheetRect(boxX, top - height, width, height);
             list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = box, Ink = Ink.Sheet, Overlay = true });
             list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = box, Ink = Ink.Line, Overlay = true });
@@ -402,7 +458,8 @@ namespace ChartroomAtSea
         private static void ToolsPanel(List<SheetElement> list, ChartData chart, ChartUiState ui)
         {
             var panel = Left;
-            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = panel, Ink = Ink.Wash });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = panel, Ink = Ink.ChartPaper });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = panel, Ink = Ink.Line });
             float x = panel.X + 18, w = panel.W - 36, top = panel.Top - 16;
             list.Add(Text(x, top, w, "Chart tools", TitleText, Ink.Text));
             top -= TitleText * 1.3f + 10;
@@ -731,7 +788,7 @@ namespace ChartroomAtSea
             }
             top = Pair(list, ui, x, top, w, "Direction", "bearing", ChartGeometry.FormatDirection(search.Bearing), "Distance nm", "distance", FormatNumber(search.DistanceNm));
             top = Pair(list, ui, x, top, w, "Direction ± °", "spread", FormatNumber(search.SpreadDeg), "Distance ± %", "tolerance", FormatNumber(search.TolerancePct));
-            top = IslandAndBoats(list, chart, search, IslandCatalog.Find(search.IslandId), search.BoatIds, search.ShowIsland, x, top, w);
+            top = IslandAndBoats(list, chart, search, IslandCatalog.Find(search.IslandId) ?? IslandCatalog.ByName(search.Label), search.BoatIds, search.ShowIsland, x, top, w);
             ChartGeometry.SearchExtent(search, out double near, out double far, out _, out double width);
             return Lines(list, x, top, w, new[]
             {
@@ -1150,15 +1207,22 @@ namespace ChartroomAtSea
             list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = box, Ink = Ink.Line });
             float x = box.X + 14, w = box.W - 28, top = box.Top - 14;
             string title = item is ChartNote n ? n.Name : ((ChartFeature)item).Name;
-            // The title, then the note's colour or the encounter's type beside it, then Close.
+            // A note: its title, its colour beside it, then Close. An encounter: its title and Close, with what was
+            // encountered on a row of its own under them.
             bool isNote = item is ChartNote;
-            float choice = isNote ? 120 : 190, titleWidth = w - choice - 116 - 20;
+            float choice = isNote ? 120 : 0, titleWidth = w - 116 - 10 - (isNote ? choice + 10 : 0);
             list.Add(Field(ui, new SheetRect(x, top - ButtonHeight, titleWidth, ButtonHeight), "note-title", title, false, "Note"));
-            list.Add(Button(new SheetRect(x + titleWidth + 10, top - ButtonHeight, choice, ButtonHeight),
-                isNote ? ColorLabel(((ChartNote)item).Color) : ChartIcons.Label(((ChartFeature)item).Icon) ?? "Location",
-                isNote ? "dropdown:popout-color" : "dropdown:note-icon", ui.OpenDropdown == (isNote ? "popout-color" : "note-icon")));
+            if (isNote)
+                list.Add(Button(new SheetRect(x + titleWidth + 10, top - ButtonHeight, choice, ButtonHeight), ColorLabel(((ChartNote)item).Color),
+                    "dropdown:popout-color", ui.OpenDropdown == "popout-color"));
             list.Add(Button(new SheetRect(x + w - 116, top - ButtonHeight, 116, ButtonHeight), "Close", "close-note"));
             top -= ButtonHeight + 12;
+            if (!isNote)
+            {
+                list.Add(Button(new SheetRect(x, top - ButtonHeight, w, ButtonHeight), ChartIcons.Label(((ChartFeature)item).Icon) ?? "Location",
+                    "dropdown:note-icon", ui.OpenDropdown == "note-icon"));
+                top -= ButtonHeight + 12;
+            }
             string text = item is ChartNote note ? note.Text : ((ChartFeature)item).Notes;
             list.Add(Field(ui, new SheetRect(x, box.Y + 14, w, top - box.Y - 14), "note-text", ui.OpenDropdown == "popout-color" || ui.OpenDropdown == "note-icon" ? "" : text, true));
             for (int i = start; i < list.Count; i++) list[i].Overlay = true;
@@ -1231,7 +1295,8 @@ namespace ChartroomAtSea
         private static void ItemsPanel(List<SheetElement> list, ChartData chart, ChartUiState ui)
         {
             var panel = Right;
-            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = panel, Ink = Ink.Wash });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = panel, Ink = Ink.ChartPaper });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = panel, Ink = Ink.Line });
             float x = panel.X + 18, w = panel.W - 36, top = panel.Top - 16;
             var items = ChartItems(chart, ui);
             int total = 0;
@@ -1286,7 +1351,7 @@ namespace ChartroomAtSea
 
         /// <summary>The island an item shows: a location's chosen or named island, a search's island being looked for.</summary>
         public static IslandCatalog.Island IslandOf(ChartItem item) =>
-            item is ChartFeature f ? IslandCatalog.Shown(f) : item is ChartSearch s && s.ShowIsland ? IslandCatalog.Find(s.IslandId) : null;
+            item is ChartFeature f ? IslandCatalog.Shown(f) : item is ChartSearch s && s.ShowIsland ? IslandCatalog.Find(s.IslandId) ?? IslandCatalog.ByName(s.Label) : null;
 
         public static SheetRect LibraryBox(ChartData chart)
         {
@@ -1848,6 +1913,13 @@ namespace ChartroomAtSea
             return rounded.ToString("000", CultureInfo.InvariantCulture) + "° " + ChartGeometry.CompassPoint(degrees);
         }
 
+        /// <summary>
+        /// A route leg's label: the distance with the heading under it, in degrees and compass point as Measure gives
+        /// it (or the heading only when distances are hidden).
+        /// </summary>
+        public static string RouteLegLabel(double nm, double bearing) =>
+            HideDistances ? FormatBearing(bearing) : FormatNm(nm) + " nm\n" + FormatBearing(bearing);
+
         public static string FormatDuration(double hours)
         {
             if (double.IsNaN(hours) || double.IsInfinity(hours) || hours <= 0) return "—";
@@ -1983,6 +2055,8 @@ namespace ChartroomAtSea
             public bool Faint;
             /// <summary>Among faint names, lower ranks are kept first (capitals, then standalone islands).</summary>
             public int Rank;
+            /// <summary>Not a label: the place of an icon or mark, which labels other than selected ones give way to.</summary>
+            public bool Mark;
         }
 
         /// <summary>
@@ -1992,7 +2066,9 @@ namespace ChartroomAtSea
         /// </summary>
         public static HashSet<string> VisibleLabels(List<Label> labels)
         {
-            var ranked = new List<Label>(labels.FindAll(l => l.Selected));
+            var ranked = new List<Label>(labels.FindAll(l => l.Selected && !l.Mark));
+            var marks = labels.FindAll(l => l.Mark);
+            labels = labels.FindAll(l => !l.Mark);
             // Capitals always take precedence over nearby regular islands, whether charted or from the Map menu.
             ranked.AddRange(labels.FindAll(l => !l.Selected && l.Name && !l.Faint && l.Rank == 0));
             ranked.AddRange(labels.FindAll(l => !l.Selected && l.Faint && l.Rank == 0));
@@ -2008,6 +2084,10 @@ namespace ChartroomAtSea
                 bool covered = kept.Exists(other =>
                     Math.Min(label.Box.Right, other.Box.Right) - Math.Max(label.Box.X, other.Box.X) > 16 &&
                     Math.Min(label.Box.Top, other.Box.Top) - Math.Max(label.Box.Y, other.Box.Y) > label.Box.H * 0.2f);
+                // An icon is small, so any real overlap with one counts.
+                covered = covered || !label.Selected && marks.Exists(mark =>
+                    Math.Min(label.Box.Right, mark.Box.Right) - Math.Max(label.Box.X, mark.Box.X) > 2 &&
+                    Math.Min(label.Box.Top, mark.Box.Top) - Math.Max(label.Box.Y, mark.Box.Y) > 2);
                 if (covered) continue;
                 kept.Add(label);
                 visible.Add(label.Id);

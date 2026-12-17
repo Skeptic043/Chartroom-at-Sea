@@ -81,7 +81,7 @@ namespace ChartroomAtSea
             // The printed map's quad becomes the chart surface, a little wider but still clear of the torn edges.
             var quad = go.transform.Find("Quad");
             quad.name = ChartParchment.SurfaceName;
-            quad.localScale = new Vector3(SurfaceWidth, SurfaceWidth * SheetLayout.Height / SheetLayout.Width, quad.localScale.z);
+            quad.localScale = new Vector3(SurfaceWidth, SurfaceWidth * SheetLayout.Height / SheetLayout.NormalWidth, quad.localScale.z);
 
             var saveable = go.GetComponent<SaveablePrefab>();
             saveable.prefabIndex = ItemIndex;

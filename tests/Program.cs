@@ -20,6 +20,7 @@ namespace ChartroomAtSea.Tests
             Run("a saved chart reloads exactly", SavedChartReloads);
             Run("loading an older save rolls the chart back", OlderSaveRollsBack);
             Run("an empty store leaves no mod data behind", EmptyStoreRemovesKey);
+            Run("a parchment's paper size is saved with it and offered in View", PaperSizeSaved);
             Run("unreadable chart data is left untouched", UnreadableDataIsKept);
             Run("an unsold parchment has no chart", UnsoldHasNoChart);
             Run("zooming keeps the point under the pointer", ZoomKeepsPoint);
@@ -42,6 +43,8 @@ namespace ChartroomAtSea.Tests
             Run("measurements read as desktop Chartroom reads them", MeasureFormatting);
             Run("coordinates show to the hundredth", CoordinatesToHundredths);
             Run("crowded names give way, selected ones first", LabelsGiveWay);
+            Run("a later overlay covers an earlier one, and encounter popouts put the type on its own row", OverlaysStack);
+            Run("the Oil artwork style keeps edges and transparency", OilKeepsShapeAndAlpha);
             Run("boats are saved with their place and clicking one picks it", BoatsAtPlaces);
             Run("island outlines fill their whole area", IslandsTriangulate);
             Run("every kind of chart item is saved and reloads exactly", AllItemsReload);
@@ -54,6 +57,9 @@ namespace ChartroomAtSea.Tests
             Run("long notes wrap quickly and every line fits", LongTextWraps);
             Run("the Map menu draws the game's islands where this game has them", MapIslands);
             Run("Voyage Recorder log lines update track, discoveries, notes, fixes and dismissals", VoyageRecorderIntegration);
+            Run("mission miles follow the game clock, as TimeScale sets it", MissionMilesFollowClock);
+            Run("a game chart lines up with its paper closed and shows its whole print open", GameChartView);
+            Run("an open chart widens so its panels sit beside a square map", WideOpenSheet);
             Run("comparison .voyage.json files parse, interpolate and survive save/reload", VoyageComparisonRoundTrip);
             Run("Voyage menu holds all track toggles and fits on the sheet", VoyageMenuAndLayoutFit);
             Run("image decoders handle BMP, GIF and WebP headers and pixels", ImageDecodingChecks);
@@ -142,6 +148,22 @@ namespace ChartroomAtSea.Tests
             LoadedStore().WriteTo(modData);
             Check(!modData.ContainsKey(ChartStore.Key), "stale chart data was saved into a game without charts");
             Check(modData["other"] == "kept", "another mod's data was touched");
+        }
+
+        private static void PaperSizeSaved()
+        {
+            var store = LoadedStore();
+            store.GetOrCreate(7);
+            store.GetOrCreate(8);
+            store.SetSize(7, 5f);
+            var reloaded = LoadedStore(store.Serialize());
+            Check(reloaded.Size(7) == 5f && reloaded.Size(8) == 1f && reloaded.Size(99) == 1f, "a paper size did not come back from the save");
+            Check(LoadedStore(store.Serialize().Replace("\"size\":5", "\"size\":40")).Size(7) == 5f, "a paper size past 5x was not held to 5x");
+
+            // Offered on a parchment, named after its size; never on a game chart, whose paper is the game's.
+            var view = SheetLayout.Build(new ChartData(), new ChartUiState { OpenMenu = "View", PaperSize = 4f });
+            Check(view.Any(e => e.Text == "Paper size - 4x" && e.Action == "paper-size"), "View does not offer the paper size");
+            Check(!SheetLayout.Build(new ChartData(), new ChartUiState { OpenMenu = "View" }).Any(e => e.Action == "paper-size"), "a game chart offered a paper size");
         }
 
         private static void UnreadableDataIsKept()
@@ -283,11 +305,15 @@ namespace ChartroomAtSea.Tests
             Check(SheetLayout.ChartItems(chart, ui).Single().Key == "s", "drawings filter");
             ui.ItemsFilter = "artwork";
             Check(SheetLayout.ChartItems(chart, ui).Single().Key == "p", "artwork filter");
-            foreach (string layer in new[] { "artwork", "drawings" })
+            foreach (string layer in new[] { "artwork", "drawings", "chartBorder" })
             {
                 var toggle = SheetLayout.Build(chart, ui).Single(e => e.Action == "layer:" + layer);
                 Check(toggle.On && SheetLayout.Hit(SheetLayout.Build(chart, ui), toggle.Rect.CenterX, toggle.Rect.CenterY)?.Action == toggle.Action, "View toggle unavailable");
             }
+            // The chart's square border starts shown and is kept with the chart when turned off.
+            chart.Layers["chartBorder"] = false;
+            Check(!ChartData.FromJson(chart.ToJson()).Layer("chartBorder"), "Chart border off was not kept with the chart");
+            chart.Layers["chartBorder"] = true;
             Check(ui.Pen.Color == "#337bc7", "default ink should be readable on light and dark charts");
             Check(ui.Pen.Style == "fountain", "new drawing should use fountain pen");
             var picker = new ChartUiState { Tool = "draw" };
@@ -507,6 +533,12 @@ namespace ChartroomAtSea.Tests
             feature.IslandId = null;
             feature.ShowIsland = false;
             Check(IslandCatalog.Shown(feature) == null, "Use no outline still showed the named island");
+
+            // A search area named after an island shows it too, as on desktop; a chosen island still wins.
+            var search = chart.AddSearch(new ChartSearch { Lat = 36, Lon = 15, Bearing = 45, DistanceNm = 120, Label = " eastwind" });
+            Check(chart.SearchIsland(search, out double _)?.Name == "Eastwind", "naming a search area Eastwind did not show Eastwind");
+            search.ShowIsland = false;
+            Check(chart.SearchIsland(search, out double _) == null, "Use no outline still showed the search area's named island");
         }
 
         private static void IslandClickPicksLocation()
@@ -587,6 +619,11 @@ namespace ChartroomAtSea.Tests
             Check(SheetLayout.FormatNm(SheetLayout.MeasureNm(line)) == "198" && SheetLayout.FormatNm(15.6) == "16", "distance " + SheetLayout.FormatNm(SheetLayout.MeasureNm(line)));
             Check(SheetLayout.FormatBearing(SheetLayout.MeasureBearing(line)) == "045° NE", "bearing " + SheetLayout.FormatBearing(SheetLayout.MeasureBearing(line)));
             Check(SheetLayout.FormatDuration(2.05) == "2h 03m" && SheetLayout.FormatDuration(30) == "1d 6h" && SheetLayout.FormatDuration(0.5) == "30m", "durations");
+            // Route legs read their heading as Measure does, compass point included.
+            Check(SheetLayout.RouteLegLabel(198, 45) == "198 nm\n045° NE", "route leg " + SheetLayout.RouteLegLabel(198, 45));
+            bool hidden = SheetLayout.HideDistances;
+            try { SheetLayout.HideDistances = true; Check(SheetLayout.RouteLegLabel(198, 45) == "045° NE", "route leg without distance"); }
+            finally { SheetLayout.HideDistances = hidden; }
         }
 
         private static void BoatsAtPlaces()
@@ -626,6 +663,63 @@ namespace ChartroomAtSea.Tests
             var islet = At("islet", 0, 0); islet.Faint = true; islet.Rank = 2;
             var capital = At("capital", 10, 5); capital.Faint = true; capital.Rank = ChartMap.NameRank(IslandCatalog.Find("aestrin/fort_aestrin"));
             Check(SheetLayout.VisibleLabels(new List<SheetLayout.Label> { islet, capital }).SetEquals(new[] { "capital" }), "an island name hid a capital");
+
+            // A label gives way to an encounter icon under it rather than covering it; a selected one stays.
+            var distance = At("distance", 0, 0);
+            var icon = new SheetLayout.Label { Id = "mark 1", Mark = true, Box = new SheetRect(90, 10, 20, 20) };
+            Check(SheetLayout.VisibleLabels(new List<SheetLayout.Label> { distance, icon }).Count == 0, "a label covered an icon");
+            distance.Selected = true;
+            Check(SheetLayout.VisibleLabels(new List<SheetLayout.Label> { distance, icon }).SetEquals(new[] { "distance" }), "a selected label gave way to an icon");
+            Check(SheetLayout.VisibleLabels(new List<SheetLayout.Label> { At("clear", 0, 100), icon }).SetEquals(new[] { "clear" }), "a label away from the icon was hidden");
+        }
+
+        private static void OverlaysStack()
+        {
+            // An open note over the route panel covers its writing as well as its fill.
+            var chart = new ChartData();
+            chart.AddRoutePoint(10, 30, null);
+            chart.AddRoutePoint(11, 31, null);
+            var encounter = chart.AddFeature(new ChartFeature { Name = "Whales", Icon = "whales" }, 10, 30);
+            var ui = new ChartUiState { OpenNote = encounter.Id };
+            var elements = SheetLayout.Build(chart, ui);
+            int route = elements.First(e => e.Action == "save-route").Tier;
+            int note = elements.First(e => e.Action == "close-note").Tier;
+            Check(note > route, "the note popout is not stacked over the route panel");
+            Check(elements.Where(e => e.Overlay && e.Tier == note).All(e => elements.IndexOf(e) > elements.IndexOf(elements.First(f => f.Action == "save-route"))), "the note's parts are mixed into the route panel's layer");
+
+            // An encounter's title runs beside Close, with what was encountered on its own full row below.
+            var title = elements.First(e => e.Action == "field:note-title").Rect;
+            var close = elements.First(e => e.Action == "close-note").Rect;
+            var type = elements.First(e => e.Action == "dropdown:note-icon").Rect;
+            var text = elements.First(e => e.Action == "field:note-text").Rect;
+            Check(Math.Abs(title.Y - close.Y) < 0.5f && title.Right < close.X, "the encounter title is not beside Close");
+            Check(type.Top <= title.Y && type.X == title.X && Math.Abs(type.Right - close.Right) < 0.5f, "the encounter dropdown is not a full row under the title");
+            Check(text.Top <= type.Y, "the note text is not under the encounter dropdown");
+        }
+
+        private static void OilKeepsShapeAndAlpha()
+        {
+            // Oil keeps a hard edge and every pixel's alpha, and changes the colours.
+            int w = 64, h = 64;
+            var picture = new byte[w * h * 4];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int i = (y * w + x) * 4;
+                    byte v = (byte)(x < w / 2 ? 30 : 220);
+                    picture[i] = picture[i + 1] = picture[i + 2] = v;
+                    picture[i + 3] = (byte)(y * 4);
+                }
+            var oil = (byte[])picture.Clone();
+            OilPaint.Apply(oil, w, h);
+            bool alphaKept = true, changed = false;
+            for (int i = 0; i < oil.Length; i += 4) { alphaKept &= oil[i + 3] == picture[i + 3]; changed |= oil[i] != picture[i]; }
+            int row = (h / 2) * w * 4;
+            Check(alphaKept && changed, "Oil changed alpha or left the colours alone");
+            Check(oil[row + (w / 2 - 2) * 4] < 100 && oil[row + (w / 2 + 1) * 4] > 150, "Oil blurred the hard edge");
+            // An Oil picture keeps its style through a save.
+            var chart = ChartData.FromJson(SimpleJson.ParseObject(@"{""imageAssets"":[{""id"":""a"",""png"":""iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=""}],""artwork"":[{""id"":""p"",""lon"":10,""lat"":30,""assetId"":""a"",""style"":""oil"",""width"":120}]}"));
+            Check(((ChartArt)ChartData.FromJson(chart.ToJson()).Item("p")).Style == "oil", "an Oil picture lost its style on reload");
         }
 
         private static void CoordinatesToHundredths()
@@ -878,6 +972,117 @@ namespace ChartroomAtSea.Tests
             foreach (var item in items) Check(hits.Contains(item.Id), chart.KindOf(item) + " not found under the pointer");
             foreach (var item in items) chart.Layers[item is ChartFeature ? "encounters" : item is ChartWind ? "winds" : item is ChartNote ? "notes" : item is ChartDr ? "deadReckoning" : "routes"] = false;
             Check(chart.Hits(map, map.CenterX, map.CenterY).Count == 0, "hidden items were still clicked");
+        }
+
+        private static void WideOpenSheet()
+        {
+            var chart = new ChartData();
+            try
+            {
+                SheetLayout.Width = SheetLayout.OpenWidth;
+                Check(Math.Abs(SheetLayout.Right.Right - (SheetLayout.Width - SheetLayout.Margin)) < 0.01, "the right panel is not at the sheet's edge");
+                // The map between the panels is square, so a game chart's print fits it snugly.
+                var map = SheetLayout.Map(chart);
+                Check(map.W >= map.H && map.W - map.H < 1, "the map between the panels is not square (" + map.W + " by " + map.H + ")");
+                // The bar lines up with the map: the menus start over its left edge, the panel and help buttons
+                // end over its right, and the panel buttons are icons.
+                var bar = SheetLayout.Build(chart, new ChartUiState());
+                var file = bar.Find(e => e.Action == "menu:File");
+                var help = bar.Find(e => e.Kind == SheetElement.Kinds.Button && e.Action == "menu:?");
+                var tools = bar.Find(e => e.Kind == SheetElement.Kinds.Button && e.Action == "toggle-left");
+                Check(file != null && Math.Abs(file.Rect.X - map.X) < 0.01, "the menus do not start over the map's left edge");
+                Check(help != null && Math.Abs(help.Rect.Right - map.Right) < 0.01, "the help button does not end over the map's right edge");
+                Check(tools != null && tools.Text == "" && tools.Rect.Right <= help.Rect.X, "the Tools button is not an icon beside the help button");
+                foreach (var e in SheetLayout.Build(chart, new ChartUiState()))
+                    Check(e.Rect.X >= -0.01 && e.Rect.Right <= SheetLayout.Width + 0.01, "\"" + e.Text + "\" lies off the open sheet");
+            }
+            finally { SheetLayout.Width = SheetLayout.NormalWidth; }
+        }
+
+        private static void GameChartView()
+        {
+            var print = PrintedMap.ForPrefab(116);
+            Check(print != null && print.Id == "alankh" && PrintedMap.ForPrefab(43100) == null, "Al'Ankh's print is not known, or a sea chart has one");
+            // Scrambled Seas' blank charts and Climate's wind charts share the game's frames; another picture does not.
+            Check(print.Shows("map alankh") && print.Shows("map_alankh") && !print.Shows("map lagoon"), "Al'Ankh's pictures are not recognised");
+            var winds = PrintedMap.ForPrefab(824);
+            Check(winds != null && winds.Shows("SpringAutumnWindMap") && winds.West == PrintedMap.ForPrefab(115).West && winds.Span == PrintedMap.ForPrefab(115).Span, "Climate's wind chart is not on the ocean chart's frame");
+            // The ocean chart's printed grid puts Happy Bay (35.35° N, 3.58° E) at pixel 824, 561 of 1024.
+            var ocean = PrintedMap.ForPrefab(115);
+            Check(Math.Abs((3.5763 - ocean.West) / ocean.Span * 1024 - 824) < 2 && Math.Abs((ocean.North - 35.3492) / ocean.Span * 1024 - 561) < 2, "the ocean chart's frame is off its grid");
+
+            var chart = new ChartData { Print = print };
+            // Closed, the sheet covers the whole square print, so anything the open chart let the player put on the
+            // print shows on the paper, right out to its corners.
+            int laidOut = SheetLayout.Width;
+            SheetLayout.Width = SheetLayout.ClosedWidth(chart);
+            var closed = SheetLayout.ClosedMap(chart);
+            SheetLayout.Width = laidOut;
+            Check(closed.X == 0 && closed.Y == 0 && closed.W == SheetLayout.Height && closed.H == SheetLayout.Height, "the closed game chart's map is not the whole square sheet");
+            chart.AlignToPrint(closed);
+            chart.ToSheet(closed, print.West, print.North, out double x, out double y);
+            Check(Math.Abs(x) < 0.01 && Math.Abs(y - closed.H) < 0.01, "the print's north-west corner is not on the closed sheet's corner (" + x + ", " + y + ")");
+            chart.ToSheet(closed, print.West + print.Span, print.North - print.Span, out x, out y);
+            Check(Math.Abs(x - closed.W) < 0.01 && Math.Abs(y) < 0.01, "the print's south-east corner is not on the closed sheet's corner (" + x + ", " + y + ")");
+            Check(SheetLayout.ClosedWidth(new ChartData()) == SheetLayout.NormalWidth, "a sea chart's closed sheet changed width");
+
+            // Open, the whole print fits between the panels, in the middle of the map, panels in or out.
+            foreach (bool panels in new[] { false, true })
+            {
+                chart.LeftOpen = chart.RightOpen = panels;
+                var map = SheetLayout.Map(chart);
+                chart.OpenOnPrint(map);
+                chart.Pan(-100000, -100000);
+                chart.ZoomAt(map, 4, map.CenterX, map.CenterY);
+                chart.KeepOnPrint(map);
+                chart.ToSheet(map, print.West, print.North, out double west, out double north);
+                chart.ToSheet(map, print.West + print.Span, print.North - print.Span, out double east, out double south);
+                Check(west >= map.X - 0.01 && east <= map.Right + 0.01 && south >= map.Y - 0.01 && north <= map.Y + map.H + 0.01, "the whole print does not fit the open chart (panels " + panels + ")");
+                Check(Math.Abs((west + east) / 2 - map.CenterX) < 0.01 && Math.Abs((north + south) / 2 - map.CenterY) < 0.01, "the print is not in the middle of the open chart (panels " + panels + ")");
+                Check(Math.Abs(Math.Max(east - west, north - south) - Math.Min(map.W, map.H)) < 0.01, "the print does not fill the space between the panels (panels " + panels + ")");
+            }
+
+            // A shared copy says what it was drawn on; read back onto a sea chart, it is just a chart.
+            Check((string)chart.ToJson()["printedMap"] == "alankh", "the print is not named in the chart's data");
+            var copy = ChartData.FromJson(SimpleJson.Parse(SimpleJson.Stringify(chart.ToJson())) as Dictionary<string, object>);
+            Check(copy.Print == null && !copy.ToJson().ContainsKey("printedMap"), "a sea chart kept another chart's print");
+
+            // A game chart stays in the game: no Sync menu.
+            var bar = SheetLayout.Build(chart, new ChartUiState { PrintedChart = true });
+            Check(!bar.Any(e => e.Action == "menu:Sync") && SheetLayout.Build(new ChartData(), new ChartUiState()).Any(e => e.Action == "menu:Sync"), "Sync shows on a game chart, or not on a sea chart");
+        }
+
+        private static void MissionMilesFollowClock()
+        {
+            double before = ChartData.ClockPercent;
+            try
+            {
+                // At half speed the game counts 70 miles to a degree, so a 70-mile mission due east is one degree away.
+                ChartData.ClockPercent = 50;
+                var chart = new ChartData();
+                string log = string.Join("\n", new[]
+                {
+                    "{\"type\":\"header\",\"format\":\"voyage-recorder\",\"version\":1,\"mod\":\"0.5.1\",\"slot\":1}",
+                    "{\"type\":\"session\",\"day\":1,\"hour\":7.0,\"game\":\"clock50\",\"world\":{\"kind\":\"vanilla\"}}",
+                    "{\"type\":\"mission\",\"day\":1,\"hour\":8,\"origin\":\"Here\",\"originLat\":0,\"originLon\":0,\"destination\":\"There\",\"heading\":90,\"points\":16,\"miles\":70}"
+                });
+                ChartVoyage.ApplyToChart(chart, ChartVoyage.ReadVoyageRecorder(log, new VoyageCarry(), latestGame: true), firstRun: true);
+                Check(chart.Searches.Count == 1, "mission search missing");
+                var centre = ChartGeometry.SearchCentre(chart.Searches[0]);
+                Check(Math.Abs(centre.Lon - 1) < 0.01 && Math.Abs(centre.Lat) < 0.01, "70 miles at 50% landed at " + centre.Lon + "° instead of 1°");
+                Check(Math.Abs(ChartGeometry.DistanceNm(new GeoPoint(0, 0), new GeoPoint(0, 1)) - 70) < 0.01, "a degree is not 70 miles at 50%");
+                Check(chart.ToJson()["clockPercent"] is double clock && clock == 50, "the chart does not carry the game clock to desktop");
+
+                // A chart from before 0.6.1 drew a 140-mile area as one degree; read at 50% it stays one degree,
+                // and one written now is read back as it is.
+                var old = new ChartData();
+                old.AddFeature(new ChartFeature { Name = "Somewhere", RangeNm = 140 }, 0, 0);
+                var json = old.ToJson();
+                json.Remove("gameMiles");
+                Check(ChartData.FromJson(json).Features[0].RangeNm == 70, "an older chart's area changed size on the chart");
+                Check(ChartData.FromJson(old.ToJson()).Features[0].RangeNm == 140, "a current chart's area was rescaled");
+            }
+            finally { ChartData.ClockPercent = before; }
         }
 
         private static void VoyageRecorderIntegration()

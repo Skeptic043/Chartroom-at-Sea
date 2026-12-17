@@ -14,6 +14,21 @@ namespace ChartroomAtSea
 
         private readonly Dictionary<int, ChartData> charts = new Dictionary<int, ChartData>();
         private readonly HashSet<int> synced = new HashSet<int>();
+        // How large each parchment lies or hangs: the paper's own, so it is kept here rather than in the chart, which
+        // desktop Chartroom shares.
+        private readonly Dictionary<int, float> sizes = new Dictionary<int, float>();
+
+        /// <summary>The paper sizes a parchment can take, as multiples of its normal size.</summary>
+        public static readonly float[] Sizes = { 1f, 2f, 3f, 4f, 5f };
+
+        public float Size(int item) => sizes.TryGetValue(item, out float size) ? size : 1f;
+
+        public void SetSize(int item, float size)
+        {
+            if (item <= 0) return;
+            if (size == 1f) sizes.Remove(item);
+            else sizes[item] = size;
+        }
 
         /// <summary>Persistent save identity so parchments from different saves never collide in desktop Chartroom.</summary>
         public string GameId { get; private set; } = NewGameId();
@@ -42,6 +57,7 @@ namespace ChartroomAtSea
         {
             charts.Clear();
             synced.Clear();
+            sizes.Clear();
             GameId = NewGameId();
             Writable = true;
             if (string.IsNullOrEmpty(text)) return null;
@@ -59,6 +75,8 @@ namespace ChartroomAtSea
                     if (item == null || item.Value <= 0) continue;
                     charts[item.Value] = ChartData.FromJson(record.Obj("chart"));
                     if (record.Bool("sync") == true) synced.Add(item.Value);
+                    double? size = record.Num("size");
+                    if (size != null) SetSize(item.Value, Math.Max(Sizes[0], Math.Min(Sizes[Sizes.Length - 1], (float)size.Value)));
                 }
                 return null;
             }
@@ -66,6 +84,7 @@ namespace ChartroomAtSea
             {
                 charts.Clear();
                 synced.Clear();
+                sizes.Clear();
                 Writable = false;
                 return error.Message;
             }
@@ -80,6 +99,7 @@ namespace ChartroomAtSea
             {
                 var entry = new Dictionary<string, object> { ["item"] = id, ["chart"] = charts[id].ToJson() };
                 if (synced.Contains(id)) entry["sync"] = true;
+                if (sizes.TryGetValue(id, out float size)) entry["size"] = (double)size;
                 list.Add(entry);
             }
             return SimpleJson.Stringify(new Dictionary<string, object>

@@ -291,7 +291,18 @@ namespace ChartroomAtSea
             try
             {
                 if (!tex.LoadImage(Convert.FromBase64String(a.Asset.Png), a.Style == "original")) throw new FormatException();
-                if (a.Style != "original")
+                if (a.Style == "oil")
+                {
+                    // Custom Paintings' Oil look, on the picture's own pixels.
+                    var pixels = tex.GetPixels32();
+                    var data = new byte[pixels.Length * 4];
+                    for (int i = 0; i < pixels.Length; i++) { var p = pixels[i]; data[4 * i] = p.r; data[4 * i + 1] = p.g; data[4 * i + 2] = p.b; data[4 * i + 3] = p.a; }
+                    OilPaint.Apply(data, tex.width, tex.height);
+                    for (int i = 0; i < pixels.Length; i++) pixels[i] = new Color32(data[4 * i], data[4 * i + 1], data[4 * i + 2], data[4 * i + 3]);
+                    tex.SetPixels32(pixels);
+                    tex.Apply(false, true);
+                }
+                else if (a.Style != "original")
                 {
                     var pixels = tex.GetPixels32();
                     Color32 tint = ArtColor(a.Color, 100);

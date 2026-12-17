@@ -11,7 +11,7 @@ namespace ChartroomAtSea
     {
         public const string Guid = "com.skeptic043.sailwind.chartroomatsea";
         public const string Name = "Chartroom at Sea";
-        public const string Version = "0.5.7";
+        public const string Version = "0.7.0";
 
         internal static ManualLogSource Log;
         // Sailwind plays one game per launch (quitting exits the game). A new game starts with no charts; loading
@@ -29,6 +29,7 @@ namespace ChartroomAtSea
         internal static ConfigEntry<string> PictureFolders;
         /// <summary>Shows the Map menu, whose layers reveal where things really are. Off by default.</summary>
         internal static ConfigEntry<bool> MapMenu;
+        internal static ConfigEntry<bool> GameCharts;
         /// <summary>Shows the Voyage menu for Voyage Recorder tracks and voyage comparisons. On by default.</summary>
         internal static ConfigEntry<bool> VoyageMenu;
         /// <summary>Uses ink strength instead of the colour ramp for the Climate winds layer.</summary>
@@ -49,11 +50,35 @@ namespace ChartroomAtSea
         internal static ConfigEntry<UnityEngine.Color> PanelColor;
         internal static ConfigEntry<UnityEngine.Color> RouteColor;
         internal static ConfigEntry<UnityEngine.Color> WindColor;
+        internal static ConfigEntry<UnityEngine.Color> EncounterColor;
         internal static ConfigEntry<UnityEngine.Color> BoatColor;
         internal static ConfigEntry<UnityEngine.Color> TrackDayColor;
         internal static ConfigEntry<UnityEngine.Color> TrackNightColor;
         internal static ConfigEntry<UnityEngine.Color> TrackWindColor;
         internal static ConfigEntry<UnityEngine.Color> NavigatorFixColor;
+
+        // Sailwind's normal clock rate. TimeScale sets Sun.initialTimescale to its percentage of this, live.
+        private const float NormalTimescale = 0.008f;
+
+        private void Update()
+        {
+            if (!ReadClock()) return;
+            // Synced charts carry the clock to desktop, so they go again with the new miles.
+            foreach (var chart in Store.All) chart.MarkSyncedDirty();
+            RedrawAllParchments();
+        }
+
+        /// <summary>Takes the game clock from Sun, where TimeScale sets it. True when it changed.</summary>
+        private static bool ReadClock()
+        {
+            if (!Sun.sun || Sun.sun.initialTimescale <= 0f) return false;
+            double percent = Math.Round(Sun.sun.initialTimescale / NormalTimescale * 100, 2);
+            percent = Math.Max(ChartData.MinClockPercent, Math.Min(ChartData.MaxClockPercent, percent));
+            if (percent == ChartData.ClockPercent) return false;
+            Log.LogInfo("The game clock runs at " + percent + "% of normal, so the chart counts " + ChartData.NormalMilesPerDegree * percent / 100 + " miles to a degree.");
+            ChartData.ClockPercent = percent;
+            return true;
+        }
 
         private void Awake()
         {
@@ -71,6 +96,13 @@ namespace ChartroomAtSea
                 new ConfigDescription("Number of compass points Search area snaps to.", new AcceptableValueList<int>(8, 16, 32)));
             PictureFolders = Config.Bind("Artwork", "Picture folders", "",
                 "Folders to choose artwork from, separated by |. Subfolders are included. PNG, JPEG, GIF and BMP are supported everywhere; WebP is supported on Windows. Example: D:\\Art | E:\\Sailwind\\Charts");
+            GameCharts = Config.Bind("Chart", "Tools on game charts", true,
+                new ConfigDescription("Lets the chart key open vanilla game charts for custom charting", null, new ConfigurationManagerAttributes { Order = 101 }));
+            GameCharts.SettingChanged += (_, __) =>
+            {
+                if (!GameCharts.Value && ChartMode.Current is GameChart) ChartMode.Close();
+                RedrawAllParchments();
+            };
             MapMenu = Config.Bind("Chart", "Enable map menu", false,
                 new ConfigDescription("Adds the Map menu to the chart which shows options to display real map locations", null, new ConfigurationManagerAttributes { Order = 100 }));
             VoyageMenu = Config.Bind("Chart", "Enable voyage menu", true,
@@ -92,9 +124,12 @@ namespace ChartroomAtSea
             HighlightColor = BindColor("Chart", "Highlight color", ChartRenderer.DefaultHighlight, "Changes highlight color", c => ChartRenderer.Highlight = c, order: 50);
             InkColor = BindColor("Chart", "Text and ink color", ChartRenderer.DefaultInk, "Color of chart text and general ink.", c => ChartRenderer.InkColor = c, order: 49);
             GridColor = BindColor("Chart", "Grid color", ChartRenderer.DefaultGrid, "Color of latitude and longitude grid lines.", c => ChartRenderer.GridColor = c, order: 48);
-            PanelColor = BindColor("Chart", "Panel color", ChartRenderer.DefaultPanel, "Color of popout menus, overlays, and panel tint.", c => ChartRenderer.PanelColor = c, order: 47);
-            RouteColor = BindColor("Chart", "Route color", ChartRenderer.DefaultRoute, "Color of plotted and saved routes.", c => ChartRenderer.RouteColor = c, order: 46);
-            WindColor = BindColor("Chart", "Wind color", ChartRenderer.DefaultWind, "Color of placed wind arrows.", c => ChartRenderer.WindColor = c, order: 45);
+            PanelColor = BindColor("Chart", "Panel color", ChartRenderer.DefaultPanel, "Tints the panels, popout menus and overlays.", c => ChartRenderer.PanelColor = c, order: 47);
+            // Renamed from "Route color" and "Wind color" when they stopped being black by default, so existing
+            // configs, which hold the old black, take the new colours.
+            RouteColor = BindColor("Chart", "Route line color", ChartRenderer.DefaultRoute, "Color of plotted and saved routes.", c => ChartRenderer.RouteColor = c, order: 46);
+            WindColor = BindColor("Chart", "Wind arrow color", ChartRenderer.DefaultWind, "Color of placed wind arrows.", c => ChartRenderer.WindColor = c, order: 45);
+            EncounterColor = BindColor("Chart", "Encounter color", ChartRenderer.DefaultEncounter, "Color of encounter icons.", c => ChartRenderer.EncounterColor = c, order: 45);
             BoatColor = BindColor("Chart", "Boat color", ChartRenderer.DefaultBoat, "Color of boat markers.", c => ChartRenderer.BoatColor = c, order: 44);
             TrackDayColor = BindColor("Chart", "Track day color", ChartRenderer.DefaultTrackDay, "Color of Voyage Recorder track lines, day dots, and latest position.", c => ChartRenderer.TrackDayColor = c, order: 43);
             TrackNightColor = BindColor("Chart", "Track night color", ChartRenderer.DefaultTrackNight, "Color of Voyage Recorder night position rings.", c => ChartRenderer.TrackNightColor = c, order: 42);
@@ -144,12 +179,17 @@ namespace ChartroomAtSea
             Patch(harmony, typeof(StartMenu), "LateUpdate", nameof(Patches.StartMenuLateUpdatePrefix), prefix: true);
             Patch(harmony, typeof(InventoryHotkeys), "Update", nameof(Patches.InventoryHotkeysPrefix), prefix: true);
             Patch(harmony, typeof(GoPointer), "DoRaycast", nameof(Patches.DoRaycastPostfix), prefix: false);
+            Patch(harmony, typeof(GoPointerTargeter), "DisplayTargeter", nameof(Patches.DisplayTargeterPostfix), prefix: false);
             Patch(harmony, typeof(LookUI), "ShowLookText", nameof(Patches.ShowLookTextPostfix), prefix: false);
+            Patch(harmony, typeof(ShipItemFoldable), "OnLoad", nameof(Patches.FoldableLoadPostfix), prefix: false);
+            Patch(harmony, typeof(ShipItem), "UpdateLookText", nameof(Patches.UpdateLookTextPostfix), prefix: false);
         }
 
-        private static void RedrawAllParchments()
+        /// <summary>Every sea chart and game chart, drawn again.</summary>
+        internal static void RedrawAllParchments()
         {
             foreach (var parchment in UnityEngine.Object.FindObjectsOfType<ChartParchment>()) parchment.Redraw();
+            foreach (var chart in GameChart.All()) chart.Redraw();
         }
 
         private ConfigEntry<UnityEngine.Color> BindColor(string section, string key, UnityEngine.Color fallback, string description, Action<UnityEngine.Color> apply, int order)
@@ -164,7 +204,7 @@ namespace ChartroomAtSea
             entry.SettingChanged += (_, __) =>
             {
                 apply(entry.Value);
-                foreach (var parchment in UnityEngine.Object.FindObjectsOfType<ChartParchment>()) parchment.Redraw();
+                RedrawAllParchments();
             };
             return entry;
         }
@@ -276,11 +316,15 @@ namespace ChartroomAtSea
             {
                 string text = null;
                 GameState.modData?.TryGetValue(ChartStore.Key, out text);
+                // Older charts are rescaled to the clock as they are read, so it is read first.
+                ReadClock();
                 string error = Store.Load(text);
                 if (error != null)
                     Log.LogError("Charts in this save could not be read (" + error + "). They are left untouched and new chart edits will not be saved.");
                 else
                     DesktopSync.OnSaveLoaded();
+                // The game builds its items before their charts are read, so they are drawn again now.
+                RedrawAllParchments();
             });
 
             internal static void SaveModDataPrefix() => Guard(() => Store.WriteTo(GameState.modData));
@@ -293,9 +337,15 @@ namespace ChartroomAtSea
             }
 
             // The number keys swap inventory slots even with the cursor out; while a chart is open they are typing.
-            internal static bool InventoryHotkeysPrefix() => !ChartMode.Current;
+            internal static bool InventoryHotkeysPrefix() => ChartMode.Current == null;
+
+            internal static void FoldableLoadPostfix(ShipItemFoldable __instance) => Guard(() => GameChart.Attach(__instance));
+
+            internal static void UpdateLookTextPostfix(ShipItem __instance) => Guard(() => GameChart.UpdateLookText(__instance));
 
             internal static void DoRaycastPostfix(GoPointer __instance) => Guard(() => ChartParchment.TargetLocked(__instance));
+
+            internal static void DisplayTargeterPostfix(GoPointerTargeter __instance) => Guard(() => ChartParchment.SizePreview(__instance));
 
             internal static void ShowLookTextPostfix(LookUI __instance, GoPointerButton button) =>
                 Guard(() => ChartParchment.ClearLockedControls(__instance, button));

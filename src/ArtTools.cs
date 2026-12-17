@@ -90,7 +90,7 @@ namespace ChartroomAtSea
                 case "brush":
                     if (Brush.Find(value) != null && art.Style != value) { Record(); art.Style = value; }
                     break;
-                case "style": Record(); art.Style = art.Style == "original" ? "parchment" : art.Style == "parchment" ? "ink" : "original"; break;
+                case "style": Record(); art.Style = art.Style == "original" ? "parchment" : art.Style == "parchment" ? "ink" : art.Style == "ink" ? "oil" : "original"; break;
                 case "fixed":
                     Record();
                     var map = SheetLayout.Map(chart);

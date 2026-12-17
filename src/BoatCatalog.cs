@@ -47,6 +47,7 @@ namespace ChartroomAtSea
             ["kakam"] = H(34, 8, 33, 28, 35, 92, 32, 83, 40, 30, 42, 13, 39),
             ["happyBay"] = H(30, 4, 25, 18, 29, 86, 29, 96, 24, 91, 37, 81, 44, 28, 45, 9, 39),
             ["clipper"] = H(31, 2, 27, 17, 31, 98, 25, 89, 39, 22, 43, 7, 37),
+            ["swan"] = H(30, 3, 24, 15, 24, 20, 30, 97, 26, 88, 40, 25, 43, 8, 37),
             ["shba"] = H(31, 5, 29, 17, 32, 94, 27, 86, 40, 28, 43, 10, 38),
             ["gloriana"] = H(27, 3, 17, 18, 18, 27, 27, 95, 24, 88, 42, 28, 45, 8, 37),
             ["aelasyl"] = H(26, 3, 17, 18, 17, 25, 25, 88, 26, 97, 19, 92, 36, 84, 44, 25, 46, 7, 37),
@@ -93,7 +94,8 @@ namespace ChartroomAtSea
             new Boat { Id = "paraw/paraw", Name = "Paraw", Provider = "Paraw", Size = "Small", LengthM = 14.4, Hull = "paraw", Rigs = new[] { R(50, 6, "crab", 28, 1) }, Outriggers = true },
             new Boat { Id = "san-juan/san-juan", Name = "San Juan", Provider = "San Juan", Size = "Medium", LengthM = 22.0, Hull = "sanJuan", Rigs = new[] { R(33, 6, "lateen", 24, -1), R(61, 8, "lateen", 22, -1), R(62, 11, "staysail", 29, 1, mast: false) }, Structures = new[] { S(6, 19, 23, 19, 28, 28, 8, 28) }, Bowsprit = true },
             new Boat { Id = "shattered-seas/shba", Name = "Sh'ba", Provider = "Shattered Seas", Size = "Medium", LengthM = 19.2, Hull = "shba", Rigs = new[] { R(44, 6, "gaff", 23, -1), R(72, 9, "lateen", 22, -1) }, Structures = new[] { S(8, 24, 23, 24, 29, 31, 10, 31) }, Bowsprit = true },
-            new Boat { Id = "shattered-seas/clipper", Name = "Clipper", Provider = "Shattered Seas", Size = "Large", LengthM = 39.5, Hull = "clipper", Rigs = new[] { R(30, 3, "square", 22, 1, 2), R(52, 2, "square", 24, 1, 2), R(74, 5, "square", 20, 1, 2) }, Structures = new[] { S(4, 21, 21, 21, 27, 30, 6, 30) }, Bowsprit = true, SternFlag = true }
+            new Boat { Id = "shattered-seas/clipper", Name = "Clipper", Provider = "Shattered Seas", Size = "Large", LengthM = 39.5, Hull = "clipper", Rigs = new[] { R(30, 3, "square", 22, 1, 2), R(52, 2, "square", 24, 1, 2), R(74, 5, "square", 20, 1, 2) }, Structures = new[] { S(4, 21, 21, 21, 27, 30, 6, 30) }, Bowsprit = true, SternFlag = true },
+            new Boat { Id = "swan/swan", Name = "Swan", Provider = "Swan", Size = "Large", LengthM = 34, Hull = "swan", Rigs = new[] { R(62, 2, "square", 26, 1, 2), R(41, 8, "gaff", 18, -1) }, Bowsprit = true, SternFlag = true }
         };
 
         public static Boat Find(string id)

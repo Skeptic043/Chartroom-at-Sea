@@ -28,7 +28,7 @@ The charts are sold at the navigation vendors in the 3 capital cities as well as
 
 ![A sea chart for sale at the Dragon Cliffs navigation vendor](https://raw.githubusercontent.com/Skeptic043/Chartroom-at-Sea/main/assets/shop-dragon-cliffs.jpg)
 
-The chart is laid out with chart tools and the selected item's details on the left, chart items on the right, and other menus along the top (including `?` for the built-in `Tutorial` and `Controls` reference). See the [visual guide](https://github.com/Skeptic043/Chartroom-at-Sea/blob/main/GUIDE.md) for a quick walkthrough. Double-click can be used to add a location, and various tools can be rebound to RMB in the config. Holding `Shift` and dragging allows you to select several items at once. Multiple items stacked on top of each other can be selected by clicking the same spot to cycle through them. Each chart saves independently, allowing multiple charts to be kept per save. 
+Press `E` to open an unrolled chart, either in your hands or while looking at it on a surface. The chart is laid out with chart tools and the selected item's details on the left, chart items on the right, and other menus along the top (including `?` for the built-in `Tutorial` and `Controls` reference). See the [visual guide](https://github.com/Skeptic043/Chartroom-at-Sea/blob/main/GUIDE.md) for a quick walkthrough. Double-click can be used to add a location, and various tools can be rebound to RMB in the config. Holding `Shift` and dragging allows you to select several items at once. Multiple items stacked on top of each other can be selected by clicking the same spot to cycle through them. Each chart saves independently, allowing multiple charts to be kept per save. 
 
 To connect with [Voyage Recorder](https://github.com/Skeptic043/sailwind-voyage-recorder), open the `Voyage` menu and turn on `Follow live (Voyage Recorder)`. 
 
@@ -53,12 +53,13 @@ Settings are in `BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg` afte
 
 | Setting | Default | Options |
 | --- | --- | --- |
-| `Chart key` | `E` | Button used to sit at the chart |
+| `Chart key` | `E` | Opens and closes the chart, whether it is in your hands or lying unrolled |
 | `Right click tool` | `Measure` | The chart tool right click uses: `Measure`, `Add location`, `Select & pan`, `Add note`, `Encounter`, `Plot route`, `Rough area`, `Search area` or `Add wind` |
 | `Show prompt when locked` | On | Shows the prompt and highlight on a chart locked with a hammer |
 | `Compass points` | `16` | Under `Tools`, choose 8, 16 or 32 directions for `Search area` to snap to |
 | `Favourite brushes` | Empty | Under `Tools`, stores the brushes you pin in `Draw` |
 | `Picture folders` | Empty | Under `Artwork`, folders to choose pictures from separated by `\|` (subfolders included; PNG, JPEG, GIF, BMP everywhere; WebP on Windows only) |
+| `Tools on game charts` | On | Lets the chart key open vanilla game charts for custom charting |
 | `Enable map menu` | Off | Adds the `Map` menu, which reveals auto-detected vanilla, [Scrambled Seas](https://github.com/NANDbrew/scrambled-seas), and [Terra Incognita](https://github.com/FluffyJesus/Terra_Incognita) islands, plus `Trade winds`, `Border Expander winds`, and `Climate winds` |
 | `Enable voyage menu` | On | Shows or hides the `Voyage` menu on the chart |
 | `Climate winds colourblind` | Off | Draws `Climate winds` in ink opacity and thickness instead of the blue-to-red colour ramp |
@@ -66,9 +67,10 @@ Settings are in `BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg` afte
 | `Highlight color` | Dark red | The colour of selected items on the chart |
 | `Text and ink color` | Dark ink | Color of chart text and general ink |
 | `Grid color` | Dark slate | Color of latitude and longitude grid lines |
-| `Panel color` | Warm parchment | Color of popout menus, overlays, and panel tint |
-| `Route color` | Dark ink | Color of plotted and saved routes |
-| `Wind color` | Dark ink | Color of placed wind arrows |
+| `Panel color` | Warm parchment | Tints the panels, popout menus and overlays |
+| `Route line color` | Dark gray | Color of plotted and saved routes |
+| `Wind arrow color` | Teal | Color of placed wind arrows |
+| `Encounter color` | Dark brown | Color of encounter icons |
 | `Boat color` | Dark ink | Color of boat markers |
 | `Track day color` | Deep navy | The colour of Voyage Recorder track lines, day dots and latest position |
 | `Track night color` | Slate blue | The colour of Voyage Recorder night position rings |
@@ -99,7 +101,7 @@ No known incompatibilities.
 - FluffyJesus provided the 42 island maps from [Terra Incognita](https://github.com/FluffyJesus/Terra_Incognita) for Chartroom's placeable outlines.
 - The Bottleneck Isle outline is traced from [Better Ports](https://github.com/winterspices/BetterPorts) by winterspices.
 - The Huelva outline is traced from [Age of Exploration](https://thunderstore.io/c/sailwind/p/WinterSpicesEnterprises/AgeOfExploration/) by winterspices.
-- Boat markers include boats from [Age of Exploration](https://thunderstore.io/c/sailwind/p/WinterSpicesEnterprises/AgeOfExploration/) and [HMS Leopard](https://github.com/winterspices/HMSLeopard) by winterspices, [Dinghies](https://thunderstore.io/c/sailwind/p/Pr0SkyNesis/Dinghies/) and [Paraw](https://github.com/alesparise/FFLParaw-Sailwind-Mod) by Pr0SkyNesis/alesparise, Old Chronian by Aquilartz, Happy Bay Boat by jazzpirat, and Shattered Seas by [TheOriginOfAllEvil](https://github.com/TheOriginOfAllEvil).
+- Boat markers include boats from [Age of Exploration](https://thunderstore.io/c/sailwind/p/WinterSpicesEnterprises/AgeOfExploration/) and [HMS Leopard](https://github.com/winterspices/HMSLeopard) by winterspices, [Dinghies](https://thunderstore.io/c/sailwind/p/Pr0SkyNesis/Dinghies/) and [Paraw](https://github.com/alesparise/FFLParaw-Sailwind-Mod) by Pr0SkyNesis/alesparise, Old Chronian by Aquilartz, Happy Bay Boat by jazzpirat, Shattered Seas by [TheOriginOfAllEvil](https://github.com/TheOriginOfAllEvil), and [Swan](https://github.com/Regnion/Swan-class_Sloop-of-War).
 
 ## AI Use
 

@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.7.0
+
+### New
+- The chart tools now work on most vanilla and [Climate mod](https://github.com/bryon82/SailwindClimate) charts
+- Added the `Tools on game charts` setting in the config to turn the chart tools off for vanilla and Climate charts
+- Charts can be opened and edited while held (thank you Dixit on Discord for the suggestion)
+- Added `Chart border` to `View` to hide the border around the chart
+- Added `Paper size` to `View` to make a chart up to five times larger
+- Route legs show the compass direction beside the bearing (thank you Dixit on Discord for the suggestion)
+- Search areas named after an island show an island outline
+- New locations, notes, encounters, areas and winds have their name box highlighted upon creation for quick text entry
+- Added `Encounter color` to the config, and encounter icons are brown by default
+- Added the [Swan](https://github.com/Regnion/Swan-class_Sloop-of-War) to the boat markers
+- Added an `Oil` artwork style
+
+### Changed
+- The buttons that show and hide the side panels were changed
+- Open charts are wider so the side panels sit beside the map instead of over it
+- Panels, popouts and hints on the chart now all are closer to the color of the chart's paper
+- Routes are now colored dark gray by default, adjustable in the config
+- Wind arrows are now colored teal by default, adjustable in the config
+- An encounter's type has its own row to allow reading the tags
+- Chart items move as soon as you drag them instead of after a 0.1s delay
+- Labels give way to icons and marks instead of covering them
+
+### Fixed
+- The `Thickness` slider for drawings is no longer invisible
+- Writing in the route panel no longer shows through an open note or encounter
+- Mission search areas, distances and measurements now automatically follow the game clock when the [TimeScale](https://github.com/NANDbrew/TimeScale) mod changes it (thank you Dixit on Discord for the report)
+
 ## 0.5.7
 
 ### New

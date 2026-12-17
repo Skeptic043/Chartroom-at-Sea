@@ -205,10 +205,6 @@ namespace ChartroomAtSea
             catch (UnauthorizedAccessException) { return null; }
         }
 
-        private static void RedrawParchments()
-        {
-            foreach (var parchment in FindObjectsOfType<ChartParchment>())
-                parchment.Redraw();
-        }
+        private static void RedrawParchments() => Plugin.RedrawAllParchments();
     }
 }

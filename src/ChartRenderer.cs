@@ -15,11 +15,19 @@ namespace ChartroomAtSea
 
         // Depths on the stage; the camera looks along +z from -10, so a more negative depth draws on top.
         private const float MapDepth = 0f, HaloDepth = -1f, LabelDepth = -1.5f;
-        private const float UiDepth = -2f, UiTextDepth = -3f, OverlayDepth = -4f, OverlayTextDepth = -5f;
+        private const float UiDepth = -2f, UiTextDepth = -3f, OverlayDepth = -4f;
+        // Each overlay (SheetElement.Tier) lies a step nearer the camera than the one before: its fill, then its
+        // pictures, then its writing, so a later overlay covers all of an earlier one.
+        private const float OverlayStep = 0.1f;
+        private static float OverlayFill(int tier) => OverlayDepth - tier * OverlayStep;
+        private static float OverlayPicture(int tier) => OverlayFill(tier) - OverlayStep * 0.3f;
+        private static float OverlayText(int tier) => OverlayFill(tier) - OverlayStep * 0.6f;
+        private static int drawingTier;
 
         private static GameObject stage;
         private static Camera camera;
-        private static Mesh mapMesh, uiMesh, overlayMesh;
+        private static Mesh mapMesh, uiMesh;
+        private static readonly List<Mesh> overlayMeshes = new List<Mesh>();
         private static Material fillMaterial;
         /// <summary>
         /// Dark writing. The font's own material blends a letter's alpha into the chart twice over, so the soft
@@ -32,9 +40,9 @@ namespace ChartroomAtSea
         private static readonly List<TextMesh> mapTexts = new List<TextMesh>(), uiTexts = new List<TextMesh>();
         private static int mapTextsUsed, uiTextsUsed;
 
-        public static RenderTexture CreateTexture()
+        public static RenderTexture CreateTexture(int width = SheetLayout.NormalWidth)
         {
-            var texture = new RenderTexture(SheetLayout.Width, SheetLayout.Height, 16, RenderTextureFormat.ARGB32)
+            var texture = new RenderTexture(width, SheetLayout.Height, 16, RenderTextureFormat.ARGB32)
             {
                 useMipMap = true,
                 autoGenerateMips = true,
@@ -48,25 +56,73 @@ namespace ChartroomAtSea
         }
 
         /// <summary>
+        /// Sizes a sheet's texture and quad to a width: wider than the paper while its chart is open, back to the
+        /// closed sheet when it closes. The quad grows sideways about its middle; normalScale is its size at
+        /// NormalWidth, and closedScale its closed size if that differs (a game chart's square print).
+        /// </summary>
+        internal static void Widen(ref RenderTexture texture, Material material, Transform surface, Vector3 normalScale, Vector3 normalPosition, bool open,
+            int closedWidth = SheetLayout.NormalWidth, Vector3? closedScale = null)
+        {
+            if (!surface || !material) return;
+            int width = open ? SheetLayout.Width : closedWidth;
+            if (!texture || texture.width != width)
+            {
+                var old = texture;
+                texture = CreateTexture(width);
+                material.mainTexture = texture;
+                // The sheet's depth copy (ChartParchment.AddDepth) cuts out the same ink.
+                foreach (var copy in surface.GetComponentsInChildren<Renderer>(true))
+                    if (copy.sharedMaterial && copy.sharedMaterial != material) copy.sharedMaterial.mainTexture = texture;
+                if (old) { old.Release(); Object.Destroy(old); }
+            }
+            // Open, the sheet sits in the last opaque slot so its panels take the paper's shade, and its depth copy
+            // holds the sea back behind them. Closed, both would let the game's ambient occlusion see the ink, which
+            // then smudged every line and wash; there it draws see-through as it always did, out of the depth AO reads.
+            material.renderQueue = (int)(open ? UnityEngine.Rendering.RenderQueue.GeometryLast : UnityEngine.Rendering.RenderQueue.Transparent);
+            foreach (var copy in surface.GetComponentsInChildren<Renderer>(true))
+                if (copy.transform != surface) copy.enabled = open;
+            surface.localScale = open || closedScale == null
+                ? new Vector3(normalScale.x * width / SheetLayout.NormalWidth, normalScale.y, normalScale.z)
+                : closedScale.Value;
+            // Open, it stands just off the paper, clear of the curled edges, which would otherwise cut through it.
+            surface.localPosition = open ? normalPosition - surface.parent.InverseTransformVector(surface.forward * OpenLift) : normalPosition;
+        }
+
+        private static bool exporting;
+        private const float OpenLift = 0.06f;
+
+        /// <summary>
         /// Draws the chart. While it is open (ui is given) the menus and panels show as the player left them;
-        /// otherwise the map takes the whole sheet, which is what anyone glancing at the parchment wants to see.
+        /// otherwise the map takes the whole sheet, which is what anyone glancing at the parchment wants to see. A
+        /// closed chart is laid out on its own closed width, whatever chart is open.
         /// </summary>
         public static void Render(RenderTexture target, ChartData chart, ChartUiState ui, bool strokesOnly = false)
         {
+            int laidOut = SheetLayout.Width;
+            if (ui == null && !exporting) SheetLayout.Width = SheetLayout.ClosedWidth(chart);
+            try { RenderSheet(target, chart, ui, strokesOnly); }
+            finally { SheetLayout.Width = laidOut; }
+        }
+
+        private static void RenderSheet(RenderTexture target, ChartData chart, ChartUiState ui, bool strokesOnly)
+        {
             EnsureStage();
             mapTextsUsed = uiTextsUsed = 0;
-            var map = ui != null ? SheetLayout.Map(chart) : new SheetRect(SheetLayout.Margin, SheetLayout.Margin,
-                SheetLayout.Width - 2 * SheetLayout.Margin, SheetLayout.Height - 2 * SheetLayout.Margin);
+            var map = ui != null ? SheetLayout.Map(chart) : exporting ? SheetLayout.Closed : SheetLayout.ClosedMap(chart);
 
             var fills = new MeshBuilder();
             pendingLabels.Clear();
             labelBoxes.Clear();
-            if (!strokesOnly && chart.Layer("grid")) DrawGrid(fills, chart, map);
-            if (!strokesOnly && ChartMap.Enabled && chart.Layer("tradeWinds"))
+            // Closed, a game chart's own picture is its map, so only an open chart or an export draws the print and
+            // the map layers under the markings.
+            bool baseMap = !strokesOnly && (chart.Print == null || ui != null || exporting);
+            DrawPrint(baseMap ? chart.Print : null, chart, map);
+            if (baseMap && chart.Layer("grid")) DrawGrid(fills, chart, map);
+            if (baseMap && ChartMap.Enabled && chart.Layer("tradeWinds"))
                 DrawTradeWinds(fills, chart, map, chart.Layer("expandedWinds"), chart.Layer("climateWinds") || ChartWinds.CustomWindsFlag(chart) == true);
-            if (!strokesOnly && ChartMap.Enabled && chart.Layer("climateWinds"))
+            if (baseMap && ChartMap.Enabled && chart.Layer("climateWinds"))
                 DrawClimateWinds(fills, chart, map, ui?.ClimateColourblind ?? Plugin.ClimateWindsColourblind.Value);
-            if (!strokesOnly) DrawMapIslands(fills, chart, map);
+            if (baseMap) DrawMapIslands(fills, chart, map);
             BeginArt();
             if (chart.Layer("artwork") && chart.Art.Exists(a => !a.IsStroke))
             {
@@ -142,13 +198,19 @@ namespace ChartroomAtSea
             fills.Apply(mapMesh);
 
             var under = new MeshBuilder();
-            var over = new MeshBuilder();
-            if (!strokesOnly) under.Frame(map, 3, Color(Ink.Line));
+            var over = new List<MeshBuilder>();
+            // A closed game chart is its paper, with no frame drawn round it.
+            if (!strokesOnly && !(chart.Print != null && ui == null) && chart.Layer("chartBorder")) under.Frame(map, 3, Color(Ink.Line));
             if (ui != null)
                 foreach (var element in SheetLayout.Build(chart, ui))
-                    DrawElement(element, element.Overlay ? over : under);
+                {
+                    if (!element.Overlay) { DrawElement(element, under); continue; }
+                    while (over.Count <= element.Tier) over.Add(new MeshBuilder());
+                    DrawElement(element, over[element.Tier]);
+                }
             under.Apply(uiMesh);
-            over.Apply(overlayMesh);
+            while (overlayMeshes.Count < over.Count) overlayMeshes.Add(NewMesh("overlay " + overlayMeshes.Count, OverlayFill(overlayMeshes.Count), UiLayer));
+            for (int i = 0; i < overlayMeshes.Count; i++) (i < over.Count ? over[i] : new MeshBuilder()).Apply(overlayMeshes[i]);
             EndArt();
             HideUnused();
             inkTextMaterial.mainTexture = font.material.mainTexture; // the font's letters are rebuilt as new ones are needed
@@ -159,9 +221,10 @@ namespace ChartroomAtSea
             camera.cullingMask = 1 << MapLayer;
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.rect = new Rect(0, 0, 1, 1);
-            Aim(new SheetRect(0, 0, SheetLayout.Width, SheetLayout.Height));
+            var whole = new SheetRect(0, 0, SheetLayout.Width, SheetLayout.Height);
+            Aim(whole);
             camera.cullingMask = 0;
-            camera.Render(); // clears the whole sheet
+            camera.Render(); // clears the whole sheet: clear, or what an export asks for, so what lies behind shows
             camera.cullingMask = 1 << MapLayer;
             camera.clearFlags = CameraClearFlags.Nothing;
             camera.rect = new Rect(map.X / SheetLayout.Width, map.Y / SheetLayout.Height, map.W / SheetLayout.Width, map.H / SheetLayout.Height);
@@ -169,9 +232,44 @@ namespace ChartroomAtSea
             camera.Render();
             camera.cullingMask = 1 << UiLayer;
             camera.rect = new Rect(0, 0, 1, 1);
-            Aim(new SheetRect(0, 0, SheetLayout.Width, SheetLayout.Height));
+            Aim(whole);
             camera.Render();
             camera.targetTexture = null;
+        }
+
+        /// <summary>The pictures of the game's printed charts, by print, from the chart items themselves.</summary>
+        internal static readonly Dictionary<string, Texture> Prints = new Dictionary<string, Texture>();
+        private static GameObject printQuad;
+        private static Material printMaterial;
+
+        /// <summary>A game chart's own print under everything else, where its lat/lon frame puts it.</summary>
+        private static void DrawPrint(PrintedMap print, ChartData chart, SheetRect map)
+        {
+            Texture picture = null;
+            if (print != null) Prints.TryGetValue(print.Id, out picture);
+            if (!picture)
+            {
+                if (printQuad) printQuad.SetActive(false);
+                return;
+            }
+            if (!printQuad)
+            {
+                printQuad = new GameObject("printed map") { layer = MapLayer };
+                printQuad.transform.SetParent(stage.transform, false);
+                var mesh = new Mesh { name = "printed map" };
+                mesh.vertices = new[] { new Vector3(-.5f, -.5f), new Vector3(.5f, -.5f), new Vector3(.5f, .5f), new Vector3(-.5f, .5f) };
+                mesh.uv = new[] { new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1) };
+                mesh.triangles = new[] { 0, 2, 1, 0, 3, 2 };
+                printQuad.AddComponent<MeshFilter>().sharedMesh = mesh;
+                printMaterial = new Material(Shader.Find("Sprites/Default"));
+                printQuad.AddComponent<MeshRenderer>().sharedMaterial = printMaterial;
+            }
+            printMaterial.mainTexture = picture;
+            var centre = At(chart, map, print.CenterLon, print.CenterLat);
+            float size = (float)(print.Span * chart.Zoom);
+            printQuad.transform.localPosition = new Vector3(centre.x, centre.y, MapDepth + 0.9f);
+            printQuad.transform.localScale = new Vector3(size, size, 1);
+            printQuad.SetActive(true);
         }
 
         private static void Aim(SheetRect area)
@@ -186,6 +284,7 @@ namespace ChartroomAtSea
         private static void DrawElement(SheetElement e, MeshBuilder mesh)
         {
             bool overlay = e.Overlay;
+            drawingTier = e.Tier;
             var r = e.Rect;
             switch (e.Kind)
             {
@@ -194,7 +293,7 @@ namespace ChartroomAtSea
                     break;
                 case SheetElement.Kinds.Preview:
                     float pictureWidth = Mathf.Min(r.W, r.H * e.Preview.Width / e.Preview.Height);
-                    DrawImage(new ChartArt { Asset = e.Preview }, new Vector2(r.CenterX, r.CenterY), pictureWidth, true, false, mesh, e.Ink == Ink.Muted ? 0.55f : 1f, e.Overlay ? OverlayDepth - 0.5f : (float?)null);
+                    DrawImage(new ChartArt { Asset = e.Preview }, new Vector2(r.CenterX, r.CenterY), pictureWidth, true, false, mesh, e.Ink == Ink.Muted ? 0.55f : 1f, e.Overlay ? OverlayPicture(e.Tier) : (float?)null);
                     break;
                 case SheetElement.Kinds.Fill:
                     mesh.Rect(r, Color(e.Ink));
@@ -217,7 +316,7 @@ namespace ChartroomAtSea
                 case SheetElement.Kinds.Button:
                     if (e.On) mesh.Rect(r, Color(Ink.Shade));
                     if (!e.Frameless) mesh.Frame(r, 2, Color(e.Action == null ? Ink.Disabled : Ink.Line));
-                    if (e.Action == "opacity" || e.Action == "climate-day")
+                    if (e.Action == "opacity" || e.Action == "thickness" || e.Action == "climate-day")
                     {
                         mesh.Rect(new SheetRect(r.X + 8, r.CenterY - 2, r.W - 16, 4), Color(Ink.Muted));
                         mesh.Rect(new SheetRect(r.X + 2 + (r.W - 16)*e.Fraction, r.CenterY - 12, 12, 24), Color(Ink.Accent));
@@ -228,6 +327,16 @@ namespace ChartroomAtSea
                         float labelWidth = r.W * .58f;
                         Text(e.Text, r.X + labelWidth/2, r.CenterY, FitSize(e.Text, labelWidth - 12, e.Size), e.Ink, TextAnchor.MiddleCenter, overlay);
                         BrushSample(mesh, e.Sample, e.SampleBrush, new SheetRect(r.X + labelWidth, r.Y, r.W-labelWidth, r.H));
+                        break;
+                    }
+                    if (e.Action == "toggle-left" || e.Action == "toggle-right")
+                    {
+                        // A window with its left or right strip shaded, as desktop's panel buttons show.
+                        var window = new SheetRect(r.CenterX - 17, r.CenterY - 14, 34, 28);
+                        mesh.Frame(window, 3, Color(e.Ink));
+                        var strip = new SheetRect(e.Action == "toggle-left" ? window.X : window.Right - 12, window.Y, 12, window.H);
+                        var shade = Color(e.Ink); shade.a *= 0.45f;
+                        mesh.Rect(strip, shade);
                         break;
                     }
                     var buttonInk = e.Action == null ? Ink.Disabled : e.Ink;
@@ -647,10 +756,16 @@ namespace ChartroomAtSea
                 bool icon = feature.IsEncounter && island == null;
                 // Once the island itself is big enough to see, it marks the place and the dot steps aside.
                 bool islandShows = island != null && IslandCatalog.Size(island) * chart.Zoom >= 40;
-                if (icon) DrawIcon(fills, feature.Icon, (float)x, (float)y, (float)chart.IconRadius * scale, selected);
+                if (icon)
+                {
+                    float radius = (float)chart.IconRadius * scale;
+                    DrawIcon(fills, feature.Icon, (float)x, (float)y, radius, selected);
+                    KeepClear((float)x, (float)y, radius);
+                }
                 else if (!islandShows || selected)
                 {
                     float size = (selected ? 14 : 11) * (feature.IsArea ? 0.8f : scale);
+                    KeepClear((float)x, (float)y, size);
                     fills.Diamond((float)x, (float)y, size + 4, Color(selected ? Ink.Halo : Ink.LabelHalo));
                     fills.Diamond((float)x, (float)y, size, Color(selected ? Ink.Accent : Ink.Text));
                 }
@@ -799,10 +914,7 @@ namespace ChartroomAtSea
                 if (arrows && chart.Layer("routeDistances") && chart.Layer("labels"))
                 {
                     var mid = (a + b) / 2;
-                    // The distance with the heading under it, centred on the leg (or heading only when distances are hidden).
-                    string bearing = System.Math.Round(leg.Bearing).ToString(System.Globalization.CultureInfo.InvariantCulture) + "°";
-                    LabelWithHalo(SheetLayout.HideDistances ? bearing : SheetLayout.FormatNm(leg.Nm) + " nm\n" + bearing,
-                        mid.x, mid.y, Ink.Text, TextAnchor.MiddleCenter);
+                    LabelWithHalo(SheetLayout.RouteLegLabel(leg.Nm, leg.Bearing), mid.x, mid.y, Ink.Text, TextAnchor.MiddleCenter);
                 }
             }
         }
@@ -1102,6 +1214,7 @@ namespace ChartroomAtSea
             float half = Mathf.Clamp((float)chart.MarkRadius / S * 1.8f, 9, 14) * S * (float)ChartData.IconScale(note.Size);
             Vector2 P(float u, float v) => at + new Vector2(u * half, -v * half); // desktop's y runs down
             var sheet = new List<Vector2> { P(-0.75f, -1), P(0.4f, -1), P(0.75f, -0.65f), P(0.75f, 1), P(-0.75f, 1) };
+            KeepClear(at.x, at.y, half);
             var flat = new float[sheet.Count * 2];
             for (int i = 0; i < sheet.Count; i++) { flat[2 * i] = sheet[i].x; flat[2 * i + 1] = sheet[i].y; }
             // A coloured note is a sheet of that colour, which stays when it is selected.
@@ -1126,7 +1239,7 @@ namespace ChartroomAtSea
                 // Only a selected icon gets a backing; unselected ones are plain ink, as nothing should look picked out.
                 foreach (bool halo in selected ? new[] { true, false } : new[] { false })
                 {
-                    var colour = halo ? Color(Ink.Accent) : Color(Ink.Text);
+                    var colour = halo ? Color(Ink.Accent) : EncounterColor;
                     float width = (halo ? (selected ? 5 : 4) : 1.5f) * scale;
                     foreach (var piece in glyph)
                     {
@@ -1207,12 +1320,19 @@ namespace ChartroomAtSea
             pendingLabels.Add(new PendingLabel { Text = text, X = x, Y = y, Ink = ink, Anchor = anchor });
         }
 
-        /// <summary>Draws the queued labels that are not covered by more important ones.</summary>
+        /// <summary>A mark's place, which other items' labels give way to rather than covering it.</summary>
+        private static void KeepClear(float x, float y, float radius)
+        {
+            float r = radius * 0.8f;
+            labelBoxes.Add(new SheetLayout.Label { Id = "mark " + labelBoxes.Count, Mark = true, Box = new SheetRect(x - r, y - r, 2 * r, 2 * r) });
+        }
+
+        /// <summary>Draws the queued labels that are not covered by more important ones or by a mark.</summary>
         private static void PlaceLabels()
         {
             var shown = SheetLayout.VisibleLabels(labelBoxes);
             for (int i = 0; i < pendingLabels.Count; i++)
-                if (shown.Contains(labelBoxes[i].Id)) DrawLabel(pendingLabels[i]);
+                if (shown.Contains(i.ToString(System.Globalization.CultureInfo.InvariantCulture))) DrawLabel(pendingLabels[i]);
             pendingLabels.Clear();
             labelBoxes.Clear();
         }
@@ -1226,7 +1346,7 @@ namespace ChartroomAtSea
             Place(mapTexts, ref mapTextsUsed, LabelDepth, MapLayer, text, x, y, size, ink, anchor);
 
         private static void Text(string text, float x, float y, float size, Ink ink, TextAnchor anchor, bool overlay) =>
-            Place(uiTexts, ref uiTextsUsed, overlay ? OverlayTextDepth : UiTextDepth, UiLayer, text, x, y, size, ink, anchor);
+            Place(uiTexts, ref uiTextsUsed, overlay ? OverlayText(drawingTier) : UiTextDepth, UiLayer, text, x, y, size, ink, anchor);
 
         private static void Place(List<TextMesh> pool, ref int used, float z, int layer, string text, float x, float y, float size, Ink ink, TextAnchor anchor)
         {
@@ -1318,7 +1438,6 @@ namespace ChartroomAtSea
             backgroundMesh = NewMesh("map under artwork", MapDepth + 0.8f, MapLayer);
             mapMesh = NewMesh("map", MapDepth, MapLayer);
             uiMesh = NewMesh("interface", UiDepth, UiLayer);
-            overlayMesh = NewMesh("menus", OverlayDepth, UiLayer);
 
             var cameraObject = new GameObject("camera") { layer = MapLayer };
             cameraObject.transform.SetParent(stage.transform, false);
@@ -1364,8 +1483,11 @@ namespace ChartroomAtSea
         public static readonly Color DefaultInk = new Color32(12, 8, 4, 255);
         public static readonly Color DefaultGrid = new Color32(26, 32, 44, 215);
         public static readonly Color DefaultPanel = new Color32(172, 140, 124, 252);
-        public static readonly Color DefaultRoute = new Color32(12, 8, 4, 255);
-        public static readonly Color DefaultWind = new Color32(12, 8, 4, 255);
+        // Routes, winds and encounters each have their own ink, so the black writing over them stays readable.
+        // Vertex colours show lighter on the sheet than these values (see Ink.ChartPaper).
+        public static readonly Color DefaultRoute = new Color32(60, 58, 55, 255);
+        public static readonly Color DefaultWind = new Color32(46, 107, 102, 255);
+        public static readonly Color DefaultEncounter = new Color32(96, 52, 24, 255);
         public static readonly Color DefaultBoat = new Color32(12, 8, 4, 255);
         public static readonly Color DefaultTrackDay = new Color32(0x1D, 0x45, 0x6B, 0xFF);
         public static readonly Color DefaultTrackNight = new Color32(0x3D, 0x4A, 0x8F, 0xFF);
@@ -1379,6 +1501,7 @@ namespace ChartroomAtSea
         public static Color PanelColor = DefaultPanel;
         public static Color RouteColor = DefaultRoute;
         public static Color WindColor = DefaultWind;
+        public static Color EncounterColor = DefaultEncounter;
         public static Color BoatColor = DefaultBoat;
         public static Color TrackDayColor = DefaultTrackDay;
         public static Color TrackNightColor = DefaultTrackNight;
@@ -1413,9 +1536,19 @@ namespace ChartroomAtSea
                 // drawing a pale outline around it.
                 // Unavailable choices: the dark ink, mostly clear, so they read as greyed out.
                 case Ink.Disabled: return new Color(InkColor.r, InkColor.g, InkColor.b, 150f / 255f);
-                // Popouts, menus and the libraries over the chart: opaque, so the chart under them is hidden, in the
-                // parchment's own colour (its paint texture under the sheet, tinted as Sailwind's material tints it).
-                case Ink.Sheet: return PanelColor;
+                // Everything filled on the open chart (panels, bar buttons, popouts, menus, hints and the libraries):
+                // the game's chart paper (its texture under its pinkish tint) under the light wash, tinted by
+                // `Panel color`, that the panels had when they lay on the paper. Vertex colours reach the sheet
+                // unconverted, so in the game's linear colour space they showed paler and greyer than the paper;
+                // this one is converted so it matches.
+                case Ink.Sheet:
+                case Ink.ChartPaper:
+                {
+                    var wash = new Color(PanelColor.r * 0.52f, PanelColor.g * 0.47f, PanelColor.b * 0.31f);
+                    var paper = UnityEngine.Color.Lerp(new Color32(222, 176, 161, 255), wash, 34f / 255f);
+                    paper.a = 1f;
+                    return QualitySettings.activeColorSpace == ColorSpace.Linear ? paper.linear : paper;
+                }
                 case Ink.LabelHalo: return new Color32(214, 196, 158, 120);
                 case Ink.NoteRed: return new Color32(214, 104, 84, 252);
                 case Ink.NoteBlue: return new Color32(104, 140, 214, 252);

@@ -5,14 +5,14 @@ using UnityEngine;
 namespace ChartroomAtSea
 {
     /// <summary>
-    /// Sitting down at a parchment. Borrows the game's own chart camera (already set up for Sailwind's rendering),
+    /// An open parchment, held or lying anywhere. Borrows the game's own chart camera (already set up for Sailwind's rendering),
     /// frames the whole sheet, and turns the mouse and keyboard into chart actions the way desktop Chartroom does.
     /// The chart key or Escape puts it down again. The camera never moves while open: panning and zooming happen
     /// on the paper, so the menus and panels always stay in view.
     /// </summary>
     internal sealed partial class ChartMode : MonoBehaviour
     {
-        public static ChartParchment Current { get; private set; }
+        public static IChartSheet Current { get; private set; }
         /// <summary>The open chart's menus, tool, text boxes and island library.</summary>
         public static ChartUiState Ui { get; private set; }
         /// <summary>True while the player is actively dragging a freehand stroke on the parchment.</summary>
@@ -21,11 +21,6 @@ namespace ChartroomAtSea
         private const float FieldOfView = 40f;
         private const float DragThreshold = 6f; // sheet pixels before a press becomes a drag
         private const float DoubleClickTime = 0.4f, DoubleClickDistance = 16f;
-        /// <summary>
-        /// How long a location must be held before dragging moves it. A quicker drag pans the chart instead, so
-        /// sweeping across the map never shifts a location by accident.
-        /// </summary>
-        private const float HoldToMove = 0.1f;
         private const float CycleDistance = 8f; // repeated clicks this close step through stacked items
 
         private static ChartMode instance;
@@ -51,7 +46,6 @@ namespace ChartroomAtSea
         private string pressOpens;
         private int pressButton = -1;
         private bool dragging;
-        private float pressTime;
         private Vector2 pressSheet, lastSheet;
         private float lastEmptyClickTime = -10f;
         private Vector2 lastEmptyClick;
@@ -64,10 +58,10 @@ namespace ChartroomAtSea
 
         private bool Pressing => pressButton >= 0;
 
-        public static void Open(ChartParchment parchment)
+        public static void Open(IChartSheet parchment)
         {
             // The key press that closes a chart must not open it again in the same frame.
-            if (Current || !parchment || Time.frameCount == closedFrame) return;
+            if (Current != null || parchment == null || !parchment.Alive || Time.frameCount == closedFrame) return;
             var native = MapTableCamera.instance;
             if (!native || !native.cam || native.currentMap)
             {
@@ -91,7 +85,7 @@ namespace ChartroomAtSea
         /// </summary>
         public static bool ConsumeEscape()
         {
-            if (!Current || Time.timeScale == 0f || !Input.GetKeyDown(KeyCode.Escape)) return false;
+            if (Current == null || Time.timeScale == 0f || !Input.GetKeyDown(KeyCode.Escape)) return false;
             // A note deleted or undone while open has no popout left to close.
             if (Ui.OpenNote != null && Current.Chart?.Item(Ui.OpenNote) == null) Ui.OpenNote = null;
             if (Ui.FocusedField != null) instance.CommitField();
@@ -115,12 +109,21 @@ namespace ChartroomAtSea
             return true;
         }
 
-        private void Begin(ChartParchment parchment, Camera nativeCam)
+        private void Begin(IChartSheet parchment, Camera nativeCam)
         {
             Current = parchment;
-            DesktopSync.NotifyActiveParchment(parchment.ItemId);
+            // A large chart opens at its normal size, so it is framed as close as ever.
+            parchment.Resize();
+            // Open, the sheet widens so the panels sit beside a square map, past the paper's edges.
+            SheetLayout.Width = SheetLayout.OpenWidth;
+            parchment.Spread(true);
+            var opened = parchment.Chart;
+            // A game chart never syncs, so desktop keeps the last sea chart as the one in use.
+            if (opened?.Print == null) DesktopSync.NotifyActiveParchment(parchment.ItemId);
             Ui = new ChartUiState
             {
+                PrintedChart = opened?.Print != null,
+                PaperSize = parchment is ChartParchment ? Plugin.Store.Size(parchment.ItemId) : 0f,
                 MapMenu = Plugin.MapMenu.Value,
                 VoyageMenu = Plugin.VoyageMenu.Value,
                 ClimateColourblind = Plugin.ClimateWindsColourblind.Value,
@@ -128,6 +131,8 @@ namespace ChartroomAtSea
             };
             foreach (string id in Plugin.FavouriteBrushes.Value.Split(','))
                 if (Brush.Find(id) != null && !Ui.Favourites.Contains(id)) Ui.Favourites.Add(id);
+            // A game chart opens on the middle of its print.
+            opened?.OpenOnPrint(SheetLayout.Map(opened));
             cam = nativeCam;
             camParent = cam.transform.parent;
             savedLocalPosition = cam.transform.localPosition;
@@ -158,7 +163,7 @@ namespace ChartroomAtSea
 
         private void End()
         {
-            if (!Current && !cam) return;
+            if (Current == null && !cam) return;
             if (Ui?.FocusedField != null) CommitField();
             var parchment = Current;
             Current = null;
@@ -181,10 +186,12 @@ namespace ChartroomAtSea
             if (lookUI) lookUI.SetActive(true);
             lookUI = null;
             if (UISoundPlayer.instance) UISoundPlayer.instance.PlayParchmentSound();
-            if (parchment)
+            SheetLayout.Width = SheetLayout.NormalWidth;
+            if (parchment != null && parchment.Alive)
             {
+                parchment.Spread(false);
                 parchment.Chart?.Selection.Clear();
-                parchment.Redraw(); // without the menus and panels, now that nobody is sitting at it
+                parchment.Redraw(); // without the menus and panels, now that it is closed
             }
             ChartRenderer.ReleaseArt();
             ArtGallery.ClearCache();
@@ -248,8 +255,9 @@ namespace ChartroomAtSea
 
         private void LateUpdate()
         {
-            if (!Current) { if (cam) End(); return; }
-            if (Current.held || !Current.Surface || !Current.Surface.gameObject.activeInHierarchy) { End(); return; }
+            if (Current == null || !Current.Alive) { if (cam) End(); return; }
+            // Rolled up or put away: the sheet is gone. Held or lying anywhere, it stays open.
+            if (!Current.Surface || !Current.Surface.gameObject.activeInHierarchy) { End(); return; }
             // The settings menu stops time and owns the cursor; the chart waits. Closing the menu locks the cursor
             // for walking, so the chart takes it back.
             if (Time.timeScale == 0f) return;
@@ -337,6 +345,8 @@ namespace ChartroomAtSea
             if (dirty)
             {
                 dirty = false;
+                // A game chart's print only scrolls as far as it goes.
+                chart.KeepOnPrint(SheetLayout.Map(chart));
                 Current.Redraw();
             }
         }
@@ -354,7 +364,6 @@ namespace ChartroomAtSea
             else if (Input.GetKeyDown(KeyCode.Y)) dirty |= chart.Redo();
         }
 
-        /// <summary>Text boxes that take several lines, and how much each holds (desktop's limits).</summary>
         /// <summary>Text boxes that take several lines, and how much each holds (desktop's limits: a note 20000, other notes 1000).</summary>
         private static int MultilineLimit(string field, ChartItem item) =>
             field == "note-text" ? (item is ChartNote ? 20000 : 1000) : field == "notes" ? 1000 : 0;
@@ -476,10 +485,10 @@ namespace ChartroomAtSea
             dirty = true;
         }
 
-        /// <summary>A location just placed has its name box ready, its name selected, so typing names it.</summary>
-        private void NameNewLocation(ChartData chart)
+        /// <summary>An item just placed has its name box ready, its name selected, so typing names it.</summary>
+        private void NameNew(ChartData chart, string field = "name")
         {
-            Focus(chart, "name");
+            Focus(chart, field);
             Ui.FieldAllSelected = true;
         }
 
@@ -558,7 +567,7 @@ namespace ChartroomAtSea
             string field = Ui.FocusedField, text = Ui.FieldText;
             Ui.FocusedField = null;
             Ui.FieldAllSelected = false;
-            var chart = Current ? Current.Chart : null;
+            var chart = Current != null && Current.Alive ? Current.Chart : null;
             if (chart != null) chart.MarkSyncedDirty();
             if (chart == null) return;
             string trimmed = text.Trim();
@@ -706,7 +715,6 @@ namespace ChartroomAtSea
             Ui.OpenNote = null;
             pressButton = button;
             dragging = false;
-            pressTime = Time.unscaledTime;
             pressSheet = lastSheet = at;
             pressOpens = null;
             if (Ui.Placement != null && button != 2)
@@ -756,18 +764,20 @@ namespace ChartroomAtSea
                 case "location":
                     chart.AddLocation(target.Lon, target.Lat);
                     if (button == 0) SetTool("select");
-                    NameNewLocation(chart);
+                    NameNew(chart);
                     pressButton = -1;
                     return;
                 case "note":
                     var note = chart.AddNote(target.Lon, target.Lat);
                     if (button == 0) SetTool("select");
                     Ui.OpenNote = note.Id;
+                    NameNew(chart, "note-title");
                     return;
                 case "encounter":
                     var encounter = chart.AddFeature(new ChartFeature { Name = ChartIcons.Label("whales"), Icon = "whales" }, target.Lon, target.Lat);
                     if (button == 0) SetTool("select");
                     Ui.OpenNote = encounter.Id;
+                    NameNew(chart, "note-title");
                     return;
                 case "route":
                     chart.AddRoutePoint(target.Lon, target.Lat, chart.Item(Ui.ExtendingRoute) as ChartSavedRoute);
@@ -854,7 +864,7 @@ namespace ChartroomAtSea
             {
                 chart.ToWorld(map, at.x, at.y, out double lon, out double lat);
                 chart.AddLocation(lon, lat);
-                NameNewLocation(chart);
+                NameNew(chart);
                 lastEmptyClickTime = -10f;
                 pressButton = -1;
                 return;
@@ -1010,7 +1020,6 @@ namespace ChartroomAtSea
                 if (drag != Drag.Draw && (at - pressSheet).magnitude <= DragThreshold) return;
                 dragging = true;
                 lastEmptyClickTime = -10f; // a drag never counts as the first click of a double-click
-                if (drag == Drag.Move && Time.unscaledTime - pressTime < HoldToMove) drag = Drag.Pan;
                 if (drag == Drag.Move || drag == Drag.Resize || drag == Drag.ArtSize || drag == Drag.ArtRotate) chart.Record(); // the whole drag is one change to undo
             }
             switch (drag)
@@ -1082,14 +1091,23 @@ namespace ChartroomAtSea
             if (drag == Drag.Area && dragging)
             {
                 double range = AreaRadius(chart, map, lastSheet);
-                if (range > 0) chart.AddFeature(new ChartFeature { Name = "Rough area", RangeNm = System.Math.Max(0.1, range) }, pressPoint.Lon, pressPoint.Lat);
+                if (range > 0)
+                {
+                    chart.AddFeature(new ChartFeature { Name = "Rough area", RangeNm = System.Math.Max(0.1, range) }, pressPoint.Lon, pressPoint.Lat);
+                    NameNew(chart);
+                }
             }
-            if (drag == Drag.Search && dragging) chart.AddSearch(SearchFromDrag(chart, map, lastSheet, Ctrl, out _));
+            if (drag == Drag.Search && dragging)
+            {
+                chart.AddSearch(SearchFromDrag(chart, map, lastSheet, Ctrl, out _));
+                NameNew(chart);
+            }
             if (drag == Drag.Wind && dragging)
             {
                 var wind = WindFromDrag(chart, map, lastSheet, Ctrl);
                 chart.AddWind(wind.Lon, wind.Lat, wind.Bearing);
                 if (pressButton == 0) SetTool("select");
+                NameNew(chart);
             }
             // Clicking a note or encounter without dragging it opens its popout.
             if (!dragging && pressOpens != null) Ui.OpenNote = pressOpens;
@@ -1164,6 +1182,15 @@ namespace ChartroomAtSea
                 case "unlock": chart.SetLocked(false); break;
                 case "delete": chart.DeleteSelected(); break;
                 case "fit": chart.Fit(map); break;
+                case "paper-size":
+                {
+                    // The next size up, round to Normal; held, the chart stays hand-sized until it is put down.
+                    int next = (System.Array.IndexOf(ChartStore.Sizes, Ui.PaperSize) + 1) % ChartStore.Sizes.Length;
+                    Ui.PaperSize = ChartStore.Sizes[next];
+                    Plugin.Store.SetSize(Current.ItemId, Ui.PaperSize);
+                    Current.Resize();
+                    return; // the View menu stays open, as when ticking
+                }
                 case "toggle-left": chart.LeftOpen = !chart.LeftOpen; break;
                 case "toggle-right": chart.RightOpen = !chart.RightOpen; break;
                 case "layer": chart.Layers[arg] = !chart.Layer(arg); return; // the View menu stays open while ticking

@@ -225,7 +225,7 @@ namespace ChartroomAtSea
                 art.ScreenX = ChartData.Clamp(f.Num("screenX") ?? 0.5, 0, 1);
                 art.ScreenY = ChartData.Clamp(f.Num("screenY") ?? 0.5, 0, 1);
                 art.Rotation = (f.Num("rotation") ?? 0) % 360;
-                if (f.Str("style") == "ink" || f.Str("style") == "parchment") art.Style = f.Str("style");
+                if (f.Str("style") == "ink" || f.Str("style") == "parchment" || f.Str("style") == "oil") art.Style = f.Str("style");
             }
             return art;
         }

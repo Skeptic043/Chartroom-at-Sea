@@ -94,7 +94,17 @@ namespace ChartroomAtSea
 
     internal static partial class ChartRenderer
     {
+        /// <summary>A chart's picture as a PNG, on the paper's own width.</summary>
         public static byte[] ExportImage(ChartData chart, bool drawing)
+        {
+            int laidOut = SheetLayout.Width;
+            SheetLayout.Width = SheetLayout.NormalWidth;
+            exporting = true;
+            try { return ExportSheet(chart, drawing); }
+            finally { SheetLayout.Width = laidOut; exporting = false; }
+        }
+
+        private static byte[] ExportSheet(ChartData chart, bool drawing)
         {
             var map = new SheetRect(SheetLayout.Margin, SheetLayout.Margin, SheetLayout.Width - 2 * SheetLayout.Margin, SheetLayout.Height - 2 * SheetLayout.Margin);
             double lon = chart.ViewLon, lat = chart.ViewLat, zoom = chart.Zoom;

@@ -129,7 +129,15 @@ namespace ChartroomAtSea
     {
         public const double MinZoom = 6, MaxZoom = 20000;
         /// <summary>Sailwind's miles to a degree at the normal game clock, as desktop Chartroom counts them.</summary>
-        public const double MilesPerDegree = 140;
+        public const double NormalMilesPerDegree = 140;
+        public const double MinClockPercent = 1, MaxClockPercent = 1000;
+        /// <summary>
+        /// The game clock as a percentage of normal, set from the running game (the TimeScale mod changes it). A mile
+        /// is what a 1 knot boat covers in a game hour, so a slower clock makes miles shorter: at 50%, 70 to a degree.
+        /// It is saved as the chart's clockPercent so desktop Chartroom counts the same miles.
+        /// </summary>
+        public static double ClockPercent = 100;
+        public static double MilesPerDegree => NormalMilesPerDegree * ClockPercent / 100;
         private const int UndoLimit = 10;
 
         // Opens on the archipelagos, about the size the game's own charts show.
@@ -186,7 +194,7 @@ namespace ChartroomAtSea
         public static readonly string[] LayerNames =
         {
             "locations", "locationIslands", "encounters", "routes", "routeDistances", "savedRoutes", "measure", "redLines", "blueLines", "greenLines", "areas", "areaIslands",
-            "searches", "searchLines", "searchIslands", "deadReckoning", "notes", "drawings", "artwork", "winds", "grid", "labels", "boats", "islands"
+            "searches", "searchLines", "searchIslands", "deadReckoning", "notes", "drawings", "artwork", "winds", "grid", "chartBorder", "labels", "boats", "islands"
         };
 
         private static Dictionary<string, bool> DefaultLayers()
@@ -758,6 +766,7 @@ namespace ChartroomAtSea
         /// <summary>Zooms by a factor while keeping the point under (x, y) where it is.</summary>
         public void ZoomAt(SheetRect map, double factor, double x, double y)
         {
+            if (Print != null) return; // a printed chart keeps the print's own scale
             ToWorld(map, x, y, out double lon, out double lat);
             Zoom = Clamp(Zoom * factor, MinZoom, MaxZoom);
             ViewLon = Clamp(lon - (x - map.CenterX) / Zoom, -180, 180);
@@ -1039,7 +1048,8 @@ namespace ChartroomAtSea
         {
             scale = 1;
             halfWidth = 0;
-            var island = search.ShowIsland && Layer("searchIslands") && Layer("islands") ? IslandCatalog.Find(search.IslandId) : null;
+            // The island chosen for it, or the one it is named after, as on desktop.
+            var island = search.ShowIsland && Layer("searchIslands") && Layer("islands") ? IslandCatalog.Find(search.IslandId) ?? IslandCatalog.ByName(search.Label) : null;
             if (island == null) return null;
             scale = Clamp(28 * SheetPerScreen / Math.Max(1, IslandCatalog.Size(island) * Zoom), 1, 8);
             halfWidth = IslandHalfWidth(island) * scale;
@@ -1233,7 +1243,7 @@ namespace ChartroomAtSea
         {
             "view", "layout", "layers", "features", "measures", "segments", "measureSpeedKn", "route", "savedRoutes", "winds",
             "searches", "notes", "artwork", "imageAssets", "strokes", "drPositions", "drPercent", "speedKn", "climateDay",
-            "track", "navigatorFixes", "visits", "comparisons", "dismissedNotes", "dismissedFixes", "recording", "compareStartId", "followLive"
+            "track", "navigatorFixes", "visits", "comparisons", "dismissedNotes", "dismissedFixes", "recording", "compareStartId", "followLive", "printedMap", "gameMiles"
         };
 
         /// <summary>The fields of a JSON object other than the ones named, or null when there are none.</summary>
@@ -1270,6 +1280,9 @@ namespace ChartroomAtSea
         public Dictionary<string, object> ToJson()
         {
             var json = new Dictionary<string, object>(Extra);
+            json["clockPercent"] = ClockPercent;
+            json["gameMiles"] = true;
+            if (Print != null) json["printedMap"] = Print.Id;
             var layers = new Dictionary<string, object>();
             foreach (var pair in Layers) layers[pair.Key] = pair.Value;
             json["view"] = new Dictionary<string, object> { ["lat"] = ViewLat, ["lon"] = ViewLon, ["zoom"] = Zoom };
@@ -1543,6 +1556,14 @@ namespace ChartroomAtSea
             chart.DrPercent = Clamp(json.Num("drPercent") ?? chart.DrPercent, 0, 100);
             chart.ReadVoyage(json, ids);
             chart.FollowAnchors();
+            // Before 0.6.1 a chart counted 140 miles a degree whatever the game clock. Areas and DR circles were
+            // sized on the chart, so they are rescaled once to stay where they were drawn (as desktop does).
+            if (!(json.Bool("gameMiles") ?? false) && ClockPercent != 100)
+            {
+                double scale = ClockPercent / 100;
+                foreach (var feature in chart.Features) feature.RangeNm = Math.Min(ChartGeometry.MaxRangeNm, feature.RangeNm * scale);
+                foreach (var dr in chart.DrPositions) dr.SigmaNm *= scale;
+            }
             return chart;
         }
     }
