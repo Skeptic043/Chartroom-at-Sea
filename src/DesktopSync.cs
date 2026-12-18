@@ -221,7 +221,7 @@ namespace ChartroomAtSea
                     SendPendingDiffFor(itemId, chart);
                     if (ChartSync.ApplyOps(chart, ops))
                     {
-                        shadows[itemId] = ChartSync.CreateShadow(chart);
+                        shadows[itemId] = ChartSync.ShadowAfterDesktop(chart, ops);
                         RedrawParchment(itemId);
                     }
                 }
@@ -234,8 +234,7 @@ namespace ChartroomAtSea
                 var incomingChart = msg.Obj("chart");
                 if (incomingChart != null)
                 {
-                    ChartSync.ApplyReplace(chart, incomingChart);
-                    shadows[itemId] = ChartSync.CreateShadow(chart);
+                    shadows[itemId] = ChartSync.TakeDesktopCopy(chart, incomingChart);
                     RedrawParchment(itemId);
                 }
             }

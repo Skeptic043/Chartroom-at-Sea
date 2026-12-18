@@ -73,7 +73,10 @@ namespace ChartroomAtSea
                     if (!(entry is Dictionary<string, object> record)) continue;
                     int? item = record.Int("item");
                     if (item == null || item.Value <= 0) continue;
-                    charts[item.Value] = ChartData.FromJson(record.Obj("chart"));
+                    var chart = ChartData.FromJson(record.Obj("chart"));
+                    // In the game clock's miles from the start, so whatever is added before the check is too.
+                    chart.FollowClock();
+                    charts[item.Value] = chart;
                     if (record.Bool("sync") == true) synced.Add(item.Value);
                     double? size = record.Num("size");
                     if (size != null) SetSize(item.Value, Math.Max(Sizes[0], Math.Min(Sizes[Sizes.Length - 1], (float)size.Value)));

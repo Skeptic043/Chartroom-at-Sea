@@ -11,7 +11,7 @@ namespace ChartroomAtSea
     {
         public const string Guid = "com.skeptic043.sailwind.chartroomatsea";
         public const string Name = "Chartroom at Sea";
-        public const string Version = "0.7.0";
+        public const string Version = "0.7.6";
 
         internal static ManualLogSource Log;
         // Sailwind plays one game per launch (quitting exits the game). A new game starts with no charts; loading
@@ -62,9 +62,38 @@ namespace ChartroomAtSea
 
         private void Update()
         {
+            if (searchCheckDue && GameState.playing && Port.ports != null && FloatingOriginManager.instance != null) CheckSearchAreas();
             if (!ReadClock()) return;
-            // Synced charts carry the clock to desktop, so they go again with the new miles.
-            foreach (var chart in Store.All) chart.MarkSyncedDirty();
+            // Every chart takes the new clock's miles, so nothing moves; synced charts go to desktop with them.
+            foreach (var chart in Store.All) chart.FollowClock();
+            RedrawAllParchments();
+        }
+
+        // Set when a save's charts are read. Their search areas are checked against the ports once the game is playing,
+        // after every mod has finished loading the save (Scrambled Seas moves the islands while it loads).
+        private static bool searchCheckDue;
+
+        private static void CheckSearchAreas()
+        {
+            searchCheckDue = false;
+            var ports = new System.Collections.Generic.Dictionary<string, GeoPoint>();
+            foreach (Port port in Port.ports)
+            {
+                if (port == null) continue;
+                UnityEngine.Vector3 globe = FloatingOriginManager.instance.GetGlobeCoords(port.transform);
+                ports[IslandCatalog.NormalizeName(port.GetPortName())] = new GeoPoint(globe.z, globe.x);
+            }
+            int moved = 0;
+            foreach (var chart in Store.All)
+            {
+                int changed = chart.CheckDrawnSearches(name =>
+                    name != null && ports.TryGetValue(IslandCatalog.NormalizeName(name), out var at) ? at : (GeoPoint?)null);
+                if (changed == 0) continue;
+                chart.MarkSyncedDirty();
+                moved += changed;
+            }
+            // Once per save at most: each chart is checked only once.
+            if (moved > 0) Log.LogInfo(moved + " search area(s) moved to match the game clock.");
             RedrawAllParchments();
         }
 
@@ -319,6 +348,7 @@ namespace ChartroomAtSea
                 // Older charts are rescaled to the clock as they are read, so it is read first.
                 ReadClock();
                 string error = Store.Load(text);
+                searchCheckDue = error == null;
                 if (error != null)
                     Log.LogError("Charts in this save could not be read (" + error + "). They are left untouched and new chart edits will not be saved.");
                 else

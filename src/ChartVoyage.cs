@@ -109,6 +109,8 @@ namespace ChartroomAtSea
         public int DestinationIsland = -1;
         public double OriginLat, OriginLon;
         public double? Heading, Miles, ApproxLat, ApproxLon;
+        // The game clock the miles were read at (Voyage Recorder 0.5.1 and later).
+        public double? Clock;
         public int? Points, Decimals;
     }
 
@@ -422,6 +424,7 @@ namespace ChartroomAtSea
                                 Heading = Finite(heading) && pts.HasValue && pts.Value > 0 ? NormalizeDeg(heading.Value) : (double?)null,
                                 Points = Finite(heading) && pts.HasValue && pts.Value > 0 ? pts : null,
                                 Miles = Finite(miles) && miles.Value > 0 ? miles : null,
+                                Clock = rec.Num("clock") is double clock && Finite(clock) && clock > 0 ? clock : (double?)null,
                                 ApproxLat = ValidCoord(aLat, aLon) && dec.HasValue ? aLat : null,
                                 ApproxLon = ValidCoord(aLat, aLon) && dec.HasValue ? aLon : null,
                                 Decimals = ValidCoord(aLat, aLon) && dec.HasValue ? dec : null
@@ -900,11 +903,14 @@ namespace ChartroomAtSea
                     {
                         Id = ChartData.NewId("search"),
                         Lat = m.OriginLat, Lon = m.OriginLon,
-                        Bearing = m.Heading.Value, DistanceNm = m.Miles.Value,
+                        Bearing = m.Heading.Value,
+                        // Miles read at another clock are converted to today's; without a clock the port check decides.
+                        DistanceNm = m.Clock.HasValue ? Math.Min(ChartGeometry.MaxRangeNm, m.Miles.Value * ChartData.ClockPercent / m.Clock.Value) : m.Miles.Value,
                         SpreadDeg = 180.0 / m.Points.Value, Label = m.Destination,
                         IslandId = catalogId,
                         Extra = new Dictionary<string, object> { ["recorded"] = true }
                     };
+                    if (m.Clock.HasValue) search.Extra["clock"] = ChartData.ClockPercent;
                     chart.Searches.Add(search);
                     chart.ApplyToHistory(s => s.Searches.Add((ChartSearch)search.Clone()));
                     chart.Reveal(search);

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.6
+
+### Fixed
+- Search areas, distances and dead reckoning (should) now stay correct when playing with the [TimeScale mod](https://github.com/NANDbrew/TimeScale), including charts made with older versions (thank you Dixit on Discord for the report)
+
 ## 0.7.0
 
 ### New

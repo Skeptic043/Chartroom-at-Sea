@@ -68,6 +68,11 @@ namespace ChartroomAtSea.Tests
             Run("undo does not erase live Voyage Recorder positions", UndoKeepsLiveVoyagePositions);
             Run("save gameId and per-parchment sync opt-in persist across reloads", GameIdAndSyncOptInPersist);
             Run("ChartSync diffs, applies desktop ops safely across undo, and fits the Sync menu", ChartSyncRoundTripAndUndoSafety);
+            Run("desktop gets the game clock back when it sends another", DesktopClockCorrected);
+            Run("saves from 0.7.0 and 0.7.2 at 50% get each hand-placed search area back where it was drawn", ReleasedSaveSearchesComeBack);
+            Run("missions recorded at another game clock land at their port", RecordedMissionsFollowTheirClock);
+            Run("changing the game clock moves nothing on a chart", ClockChangeMovesNothing);
+            Run("Chartroom at Sea's chart wins whichever version the player picks on desktop", GameChartWinsOverDesktopCopy);
             Run("realism toggles hide coordinates, time, and distance/bearing cleanly", RealismHideTogglesWork);
             Run("Map winds and Climate winds panel compute and lay out cleanly", WindsAndClimatePanelWork);
             Run("? menu, Controls card and spotlight tutorial fit and pass through clicks", QuestionMenuAndTutorialWork);
@@ -1079,8 +1084,28 @@ namespace ChartroomAtSea.Tests
                 old.AddFeature(new ChartFeature { Name = "Somewhere", RangeNm = 140 }, 0, 0);
                 var json = old.ToJson();
                 json.Remove("gameMiles");
-                Check(ChartData.FromJson(json).Features[0].RangeNm == 70, "an older chart's area changed size on the chart");
+                var older = ChartData.FromJson(json);
+                older.FollowClock();
+                Check(older.Features[0].RangeNm == 70, "an older chart's area changed size on the chart");
                 Check(ChartData.FromJson(old.ToJson()).Features[0].RangeNm == 140, "a current chart's area was rescaled");
+
+                // In the game's save, search areas placed by hand before 0.7.2 stay where they were drawn, even on a
+                // chart 0.7.0 already upgraded; recorded missions keep the game's miles. Once only. A chart from a file
+                // is left alone, since a desktop chart's clock was always its player's.
+                foreach (bool upgraded in new[] { false, true })
+                {
+                    var store = LoadedStore();
+                    var placed = store.GetOrCreate(7);
+                    placed.Searches.Add(new ChartSearch { Id = "s", Bearing = 90, DistanceNm = 140 });
+                    placed.Searches.Add(new ChartSearch { Id = "r", Bearing = 90, DistanceNm = 140, Extra = new Dictionary<string, object> { ["recorded"] = true } });
+                    string saved = store.Serialize().Replace(",\"searchesKept\":true", "").Replace(",\"searchesChecked\":true", "");
+                    if (!upgraded) saved = saved.Replace(",\"gameMiles\":true", "");
+                    Check(!saved.Contains("searchesKept") && saved.Contains("gameMiles") == upgraded, "the test save still marks its chart");
+                    var loaded = LoadedStore(saved).Get(7);
+                    loaded.CheckDrawnSearches(name => null);
+                    Check(loaded.Searches[0].DistanceNm == 70 && loaded.Searches[1].DistanceNm == 140, (upgraded ? "an upgraded" : "an older") + " chart's search areas came back at " + loaded.Searches[0].DistanceNm + " and " + loaded.Searches[1].DistanceNm);
+                    Check(LoadedStore(SaveOf(loaded)).Get(7).CheckDrawnSearches(name => null) == 0, "a search area was rescaled twice");
+                }
             }
             finally { ChartData.ClockPercent = before; }
         }
@@ -1336,6 +1361,295 @@ namespace ChartroomAtSea.Tests
             Check(!fromLegacy.IsSynced(5), "legacy chart defaulted to synced");
         }
 
+        // The fixtures were written by the released code. Chartroom at Sea 0.5.7 saved a chart whose areas all start at
+        // 30°N 10°E heading east, at 140 miles: "hand" (Chronos) and "halved" (Albacore Town) placed by hand one degree
+        // east where their ports are, "nowhere" naming no port, and a recorded mission to Gold Rock City (the game's
+        // miles, two degrees east at 50%). 0.7.0 at 50% then saved it after the player halved "halved" by hand and added
+        // "added" (Old Ankh Town) from the mission screen at 70 game miles. 0.7.2 loaded that and saved it.
+        private static readonly Dictionary<string, GeoPoint> FixturePorts = new Dictionary<string, GeoPoint>
+        {
+            [IslandCatalog.NormalizeName("Chronos")] = new GeoPoint(30, 11),
+            [IslandCatalog.NormalizeName("Albacore Town")] = new GeoPoint(30, 11),
+            [IslandCatalog.NormalizeName("Old Ankh Town")] = new GeoPoint(30, 11),
+            [IslandCatalog.NormalizeName("Gold Rock City")] = new GeoPoint(30, 12)
+        };
+
+        private static GeoPoint? FixturePort(string name) =>
+            name != null && FixturePorts.TryGetValue(IslandCatalog.NormalizeName(name), out var at) ? at : (GeoPoint?)null;
+
+        private static ChartData CheckedFixture(string file)
+        {
+            var chart = LoadedStore(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "fixtures", file))).Get(7);
+            chart.CheckDrawnSearches(FixturePort);
+            return chart;
+        }
+
+        private static void ReleasedSaveSearchesComeBack()
+        {
+            double before = ChartData.ClockPercent;
+            try
+            {
+                foreach (double clock in new[] { 50.0, 100, 25 })
+                foreach (string file in new[] { "save-0.7.0-timescale50.json", "save-0.7.2-timescale50.json" })
+                {
+                    ChartData.ClockPercent = clock;
+                    var chart = CheckedFixture(file);
+                    for (int load = 1; load <= 2; load++)
+                    {
+                        string Where(string id) { var c = ChartGeometry.SearchCentre(chart.Searches.First(x => x.Id == id)); return c.Lat.ToString("0.###") + "°N " + c.Lon.ToString("0.###") + "°E"; }
+                        foreach (string id in new[] { "hand", "halved", "added", "nowhere" })
+                            Check(Where(id) == "30°N 11°E", file + ": \"" + id + "\" is at " + Where(id) + ", not 30°N 11°E, at " + clock + "%, on load " + load);
+                        Check(Where("recorded") == "30°N 12°E", file + ": the recorded mission is at " + Where("recorded") + ", on load " + load);
+                        Check(Math.Abs(chart.Features.First(x => x.Id == "area").RangeNm / ChartData.MilesPerDegree - 10.0 / 70) < 1e-9, file + ": the rough area changed size at " + clock + "%, on load " + load);
+                        // Saved and loaded again (checked once only, even with no port to go by).
+                        chart = LoadedStore(SaveOf(chart)).Get(7);
+                        Check(chart.CheckDrawnSearches(name => null) == 0, file + ": the search areas were checked twice");
+                    }
+                }
+                // A synced edit from desktop leaves the chart checked.
+                var synced = CheckedFixture("save-0.7.2-timescale50.json");
+                ChartSync.ApplyOps(synced, new List<object> { new Dictionary<string, object> { ["op"] = "field", ["chartId"] = "c", ["key"] = "name", ["value"] = "Renamed", ["base"] = null } });
+                Check(synced.SearchesChecked && synced.CheckDrawnSearches(FixturePort) == 0, "a synced edit undid the check");
+                // At the normal clock the same places read the normal clock's miles.
+                ChartData.ClockPercent = 100;
+                var normal = CheckedFixture("save-0.7.2-timescale50.json");
+                Check(normal.Searches.First(x => x.Id == "added").DistanceNm == 140 && normal.Searches.First(x => x.Id == "hand").DistanceNm == 140 && normal.SearchesChecked, "a 0.7.2 chart loaded at 100% does not read 100% miles");
+            }
+            finally { ChartData.ClockPercent = before; }
+        }
+
+        // Dixit's map (from their log): Gold Rock City at 36.88°N 18.75°E, Chronos at 41.66°N 17.57°E, Happy Bay at
+        // 31.54°N 22.88°E. Missions to them read at 100% are 700 and 936 miles; at 50% they are half that. One more is
+        // read by Voyage Recorder 0.5.1, which notes the clock.
+        private static void RecordedMissionsFollowTheirClock()
+        {
+            double before = ChartData.ClockPercent;
+            try
+            {
+                ChartData.ClockPercent = 50;
+                var ports = new Dictionary<string, GeoPoint>
+                {
+                    [IslandCatalog.NormalizeName("Chronos")] = new GeoPoint(41.66, 17.57),
+                    [IslandCatalog.NormalizeName("Happy Bay")] = new GeoPoint(31.54, 22.88),
+                    [IslandCatalog.NormalizeName("Gold Rock City")] = new GeoPoint(36.88, 18.75),
+                    [IslandCatalog.NormalizeName("Fish Island")] = new GeoPoint(37.71, 19.60)
+                };
+                GeoPoint? Port(string name) => name != null && ports.TryGetValue(IslandCatalog.NormalizeName(name), out var at) ? at : (GeoPoint?)null;
+                string Mission(string dest, double heading, double miles, string clock) =>
+                    "{\"type\":\"mission\",\"day\":1,\"hour\":8,\"origin\":\"Gold Rock City\",\"originLat\":36.88,\"originLon\":18.75,\"destination\":\"" + dest +
+                    "\",\"heading\":" + heading + ",\"points\":16,\"miles\":" + miles + clock + "}";
+                string log = string.Join("\n", new[]
+                {
+                    "{\"type\":\"header\",\"format\":\"voyage-recorder\",\"version\":1,\"mod\":\"0.5.0\",\"slot\":1}",
+                    "{\"type\":\"session\",\"day\":1,\"hour\":7.0,\"game\":\"dixit\",\"world\":{\"kind\":\"vanilla\"}}",
+                    Mission("Chronos", 337.5, 700, ""),
+                    Mission("Happy Bay", 135, 936, ""),
+                    Mission("Gold Rock City", 0, 280, ",\"clock\":100"),
+                    // Read at 50% already: stays.
+                    Mission("Fish Island", 45, 83, "")
+                });
+                var chart = new ChartData();
+                ChartVoyage.ApplyToChart(chart, ChartVoyage.ReadVoyageRecorder(log, new VoyageCarry(), latestGame: true), firstRun: true);
+                double Off(string label) { var c = ChartGeometry.SearchCentre(chart.Searches.First(x => x.Label == label)); var p = Port(label).Value; return Math.Sqrt(Math.Pow(c.Lat - p.Lat, 2) + Math.Pow(c.Lon - p.Lon, 2)); }
+                // Noted clock: placed right away, 280 miles at 100% being 140 at 50%, two degrees north.
+                var noted = chart.Searches.First(x => x.Label == "Gold Rock City");
+                Check(noted.DistanceNm == 140, "a mission read at 100% kept " + noted.DistanceNm + " miles at 50%");
+                for (int load = 1; load <= 2; load++)
+                {
+                    chart = LoadedStore(SaveOf(chart)).Get(7);
+                    chart.CheckDrawnSearches(Port);
+                    Check(chart.Searches.First(x => x.Label == "Fish Island").DistanceNm == 83, "a mission read at 50% was moved on load " + load);
+                    foreach (string label in new[] { "Chronos", "Happy Bay", "Fish Island" })
+                        Check(Off(label) < 1, label + " is " + Off(label).ToString("0.0") + "° from its port on load " + load);
+                    Check(chart.Searches.First(x => x.Label == "Gold Rock City").DistanceNm == 140, "the mission with a noted clock was changed on load " + load);
+                }
+                // Checked once, and switching to the normal clock afterwards moves nothing.
+                ChartData.ClockPercent = 100;
+                Check(chart.CheckDrawnSearches(Port) == 0, "a recorded mission was checked twice");
+                foreach (string label in new[] { "Chronos", "Happy Bay", "Fish Island" })
+                    Check(Off(label) < 1, label + " is " + Off(label).ToString("0.0") + "° from its port after the clock went to 100%");
+                Check(Math.Abs(chart.Searches.First(x => x.Label == "Chronos").DistanceNm - 700) < 1, "Chronos does not read the normal clock's miles");
+            }
+            finally { ChartData.ClockPercent = before; }
+        }
+
+        // Where everything clock-dependent on a chart is, in degrees: search centres, circle radii and DR legs.
+        private static List<double> Places(ChartData chart)
+        {
+            var at = new List<double>();
+            foreach (var s in chart.Searches) { var c = ChartGeometry.SearchCentre(s); at.Add(c.Lat); at.Add(c.Lon); }
+            foreach (var f in chart.Features) at.Add(f.RangeNm / ChartData.MilesPerDegree);
+            foreach (var d in chart.DrPositions) { at.Add(d.SigmaNm / ChartData.MilesPerDegree); at.Add(d.SpeedKn * d.Hours / ChartData.MilesPerDegree); }
+            return at;
+        }
+
+        private static bool SamePlaces(List<double> a, List<double> b) =>
+            a.Count == b.Count && a.Zip(b, (x, y) => Math.Abs(x - y)).All(gap => gap < 1e-6);
+
+        // One of every distance kind, the clock switched mid-play, between saves and on import, in every order:
+        // nothing may move, and Undo puts an area back where it was. Knots never change.
+        private static void ClockChangeMovesNothing()
+        {
+            double before = ChartData.ClockPercent;
+            try
+            {
+                var clocks = new[] { 100.0, 50, 25, 200, 100, 200, 25, 50, 100 };
+                for (int path = 0; path < 3; path++)
+                {
+                    ChartData.ClockPercent = 100;
+                    var chart = new ChartData();
+                    chart.Searches.Add(new ChartSearch { Id = "hand", Lat = 30, Lon = 10, Bearing = 90, DistanceNm = 140, Label = "Chronos" });
+                    chart.Searches.Add(new ChartSearch { Id = "recorded", Lat = 30, Lon = 10, Bearing = 0, DistanceNm = 280, Label = "Happy Bay",
+                        Extra = new Dictionary<string, object> { ["recorded"] = true, ["clock"] = 100.0 } });
+                    chart.Features.Add(new ChartFeature { Id = "area", Lat = 31, Lon = 11, RangeNm = 14 });
+                    chart.DrPositions.Add(new ChartDr { Id = "dr", Lat = 31, Lon = 12, SigmaNm = 7, SpeedKn = 6, Hours = 3, Course = 90 });
+                    // Recorded with no clock noted (desktop drops the note when it edits one): follows like the rest.
+                    chart.Searches.Add(new ChartSearch { Id = "stripped", Lat = 30, Lon = 10, Bearing = 180, DistanceNm = 70, Label = "Nowhere",
+                        Extra = new Dictionary<string, object> { ["recorded"] = true } });
+                    chart.Record();
+                    chart.Searches[0].DistanceNm = 70;
+                    var start = Places(chart);
+                    chart.Undo();
+                    var undone = Places(chart);
+                    chart.Redo();
+                    foreach (double clock in clocks)
+                    {
+                        ChartData.ClockPercent = clock;
+                        if (path == 0) chart.FollowClock();
+                        else if (path == 1) { chart = LoadedStore(SaveOf(chart)).Get(7); chart.CheckDrawnSearches(name => null); }
+                        else chart = ChartData.ReadPortable(chart.Portable(false, "Shared"), false);
+                        string how = new[] { "mid-play", "after a reload", "after an import" }[path] + " at " + clock + "%";
+                        Check(SamePlaces(Places(chart), start), "something moved " + how);
+                        Check(chart.SpeedKn == 6 && chart.DrPositions[0].SpeedKn == 6, "a speed in knots changed " + how);
+                        if (path == 0)
+                        {
+                            chart.Undo();
+                            Check(SamePlaces(Places(chart), undone), "Undo put an area somewhere else " + how);
+                            chart.Redo();
+                        }
+                    }
+                }
+                // An imported chart's Undo, after a clock change, brings back the old chart where it was.
+                ChartData.ClockPercent = 50;
+                var kept = new ChartData();
+                kept.Features.Add(new ChartFeature { Id = "area", Lat = 31, Lon = 11, RangeNm = 7 });
+                var keptPlaces = Places(kept);
+                var shared = new ChartData();
+                shared.Searches.Add(new ChartSearch { Id = "s", Lat = 30, Lon = 10, Bearing = 90, DistanceNm = 70 });
+                kept.ImportChart(shared);
+                ChartData.ClockPercent = 200;
+                kept.FollowClock();
+                kept.Undo();
+                Check(SamePlaces(Places(kept), keptPlaces), "Undo of an import after a clock change put the old chart somewhere else");
+
+                // A save made at 50% and loaded at 100%: a mission Voyage Recorder adds before the check runs is
+                // placed once, in today's miles.
+                ChartData.ClockPercent = 50;
+                var early = new ChartData();
+                early.Features.Add(new ChartFeature { Id = "area", Lat = 31, Lon = 11, RangeNm = 7 });
+                ChartData.ClockPercent = 100;
+                var reloaded = LoadedStore(SaveOf(early)).Get(7);
+                string log = string.Join("\n", new[]
+                {
+                    "{\"type\":\"header\",\"format\":\"voyage-recorder\",\"version\":1,\"mod\":\"0.5.1\",\"slot\":1}",
+                    "{\"type\":\"session\",\"day\":1,\"hour\":7.0,\"game\":\"early\",\"world\":{\"kind\":\"vanilla\"}}",
+                    "{\"type\":\"mission\",\"day\":1,\"hour\":8,\"origin\":\"Here\",\"originLat\":0,\"originLon\":0,\"destination\":\"There\",\"heading\":90,\"points\":16,\"miles\":140,\"clock\":100}"
+                });
+                ChartVoyage.ApplyToChart(reloaded, ChartVoyage.ReadVoyageRecorder(log, new VoyageCarry(), latestGame: true), firstRun: true);
+                reloaded.CheckDrawnSearches(name => null);
+                var there = ChartGeometry.SearchCentre(reloaded.Searches.First(x => x.Label == "There"));
+                Check(Math.Abs(there.Lon - 1) < 1e-6, "a mission added while the save loaded is at " + there.Lon + "° instead of 1°");
+                Check(Math.Abs(reloaded.Features[0].RangeNm / ChartData.MilesPerDegree - 7.0 / 70) < 1e-9, "a rough area changed size across the load");
+
+                // The next save says which clock its miles are in.
+                ChartData.ClockPercent = 50;
+                var saved = new ChartData();
+                ChartData.ClockPercent = 100;
+                saved.FollowClock();
+                Check(saved.ToJson().Num("clockPercent") == 100, "a chart's clock did not follow the game");
+            }
+            finally { ChartData.ClockPercent = before; }
+        }
+
+        // The save text of a store holding one chart as item 7.
+        private static string SaveOf(ChartData chart)
+        {
+            var json = SimpleJson.ParseObject(LoadedStore().Serialize());
+            json["charts"] = new List<object> { new Dictionary<string, object> { ["item"] = 7, ["chart"] = chart.ToJson() } };
+            return SimpleJson.Stringify(json);
+        }
+
+        // The chart in the game's save is the authority: desktop shows a game chart read-only unless the game is
+        // connected, so its copy never holds edits of its own. Desktop 0.17.9's copy of the fixture chart (its clock
+        // at 100% from the 0.7.0 "differs" dialog, distances unrepaired) is sent as "Use desktop Chartroom chart".
+        private static void GameChartWinsOverDesktopCopy()
+        {
+            double before = ChartData.ClockPercent;
+            try
+            {
+                ChartData.ClockPercent = 50;
+                string dir = System.IO.Path.Combine(AppContext.BaseDirectory, "fixtures");
+                var chart = CheckedFixture("save-0.7.0-timescale50.json");
+                var workspace = SimpleJson.ParseObject(System.IO.File.ReadAllText(System.IO.Path.Combine(dir, "desktop-workspace-0.17.9-timescale50.json")));
+                var desktop = (Dictionary<string, object>)workspace.Arr("charts")[0];
+                desktop["clockPercent"] = 100.0;
+                desktop.Remove("view"); desktop.Remove("layers");
+                var shadow = ChartSync.TakeDesktopCopy(chart, desktop);
+                Check(chart.Searches.First(x => x.Id == "hand").DistanceNm == 70, "desktop's copy moved the game's hand-placed area");
+                Check(shadow.Version != chart.SyncVersion, "the game's chart is not sent back");
+                // What desktop holds once it takes the game's ops. A field the game leaves out is not sent as empty,
+                // which desktop would read as a new name ("Uncharted Sea") and a difference next time.
+                var ops = ChartSync.Diff(shadow, "c", chart);
+                var gameJson = chart.ToJson();
+                Check(!ops.OfType<Dictionary<string, object>>().Any(op => op.Str("op") == "field" && !gameJson.ContainsKey(op.Str("key"))), "the game sent desktop an empty field it never saved");
+                ChartSync.ApplyOpsToJson(desktop, ops);
+                var hand = desktop.Arr("searches").OfType<Dictionary<string, object>>().First(x => x.Str("id") == "hand");
+                Check(hand.Num("distanceNm") == 70 && desktop.Num("clockPercent") == 50, "desktop still has " + hand.Num("distanceNm") + " miles at " + desktop.Num("clockPercent") + "%");
+            }
+            finally { ChartData.ClockPercent = before; }
+        }
+
+        private static void DesktopClockCorrected()
+        {
+            double before = ChartData.ClockPercent;
+            try
+            {
+                ChartData.ClockPercent = 50;
+                var chart = new ChartData();
+                chart.AddLocation(10, 30);
+                var clockOp = new List<object>
+                {
+                    new Dictionary<string, object> { ["op"] = "field", ["chartId"] = "game:test:1", ["key"] = "clockPercent", ["value"] = 100.0, ["base"] = 50.0 }
+                };
+                Check(ChartSync.ApplyOps(chart, clockOp), "ApplyOps ignored the clock op");
+                var shadow = ChartSync.ShadowAfterDesktop(chart, clockOp);
+                Check(SendsGameClock(shadow, chart), "desktop's 100% clock op was not answered with the game's 50%");
+
+                var desktopChart = new ChartData().ToJson();
+                desktopChart["clockPercent"] = 100.0;
+                shadow = ChartSync.TakeDesktopCopy(chart, desktopChart);
+                Check(SendsGameClock(shadow, chart), "desktop's 100% chart was not answered with the game's 50%");
+
+                // Desktop already on the game's clock: nothing to send back.
+                clockOp = new List<object>
+                {
+                    new Dictionary<string, object> { ["op"] = "field", ["chartId"] = "game:test:1", ["key"] = "clockPercent", ["value"] = 50.0, ["base"] = 100.0 }
+                };
+                ChartSync.ApplyOps(chart, clockOp);
+                shadow = ChartSync.ShadowAfterDesktop(chart, clockOp);
+                Check(shadow.Version == chart.SyncVersion || ChartSync.Diff(shadow, "game:test:1", chart).Count == 0, "a matching clock was sent again");
+            }
+            finally { ChartData.ClockPercent = before; }
+        }
+
+        // What DesktopSync sends next: nothing unless the chart moved on from the shadow.
+        private static bool SendsGameClock(ChartSync.ChartShadow shadow, ChartData chart)
+        {
+            if (shadow.Version == chart.SyncVersion) return false;
+            return ChartSync.Diff(shadow, "game:test:1", chart).OfType<Dictionary<string, object>>()
+                .Any(op => op.Str("op") == "field" && op.Str("key") == "clockPercent" && op["value"] is double clock && clock == 50);
+        }
+
         private static void ChartSyncRoundTripAndUndoSafety()
         {
             const string png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -1393,14 +1707,11 @@ namespace ChartroomAtSea.Tests
             var assets = payload.Arr("imageAssets");
             Check(assets != null && assets.Count == 1 && ((Dictionary<string, object>)assets[0]).Str("png") == "", "known asset PNG was not omitted");
 
-            // ApplyReplace ("Use desktop Chartroom chart") overwrites content as an undoable step while preserving view.
+            // "Use desktop Chartroom chart" leaves the game's chart as it is (GameChartWinsOverDesktopCopy).
             var desktopChart = new ChartData();
             desktopChart.AddLocation(15, 35).Name = "Desktop replacement";
-            ChartSync.ApplyReplace(chart, desktopChart.ToJson());
-            Check(chart.Features.Count == 1 && chart.Features[0].Name == "Desktop replacement", "ApplyReplace did not apply desktop chart");
-            Check(Math.Abs(chart.ViewLon - savedLon) < 1e-9, "ApplyReplace changed view");
-            Check(chart.Undo(), "ApplyReplace was not undoable");
-            Check(chart.Features.Count == 1 && chart.Features[0].Id == localLoc.Id, "undoing ApplyReplace did not restore prior parchment");
+            ChartSync.TakeDesktopCopy(chart, desktopChart.ToJson());
+            Check(chart.Features.Count == 1 && chart.Features[0].Id == localLoc.Id && Math.Abs(chart.ViewLon - savedLon) < 1e-9, "desktop's copy changed the game's chart");
 
             // Multi-stroke sync: incoming stroke op preserves existing strokes and round-trips pressures.
             var stroke1 = new ChartArt { Id = "stroke-1", Lat = 10, Lon = 20, Style = "fountain", Width = 4, BaseZoom = 30, Points = new double[] { 0, 0, 1, 1 }, Pressures = new double[] { 0.3, 0.9 } };

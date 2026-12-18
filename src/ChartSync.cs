@@ -33,10 +33,11 @@ namespace ChartroomAtSea
             public int Version;
         }
 
-        public static ChartShadow CreateShadow(ChartData chart)
+        public static ChartShadow CreateShadow(ChartData chart) => CreateShadow(chart.ToJson(), chart.SyncVersion);
+
+        private static ChartShadow CreateShadow(Dictionary<string, object> json, int version)
         {
-            var json = chart.ToJson();
-            var shadow = new ChartShadow { Version = chart.SyncVersion };
+            var shadow = new ChartShadow { Version = version };
             foreach (string list in ItemLists)
             {
                 var map = new Dictionary<string, string>();
@@ -58,6 +59,49 @@ namespace ChartroomAtSea
             {
                 json.TryGetValue(field, out var val);
                 shadow.Fields[field] = SimpleJson.Stringify(val);
+            }
+            return shadow;
+        }
+
+        /// <summary>The shadow after taking desktop's ops (see <see cref="ShadowAfterDesktop(ChartData, object)"/>).</summary>
+        public static ChartShadow ShadowAfterDesktop(ChartData chart, List<object> ops)
+        {
+            object clock = null;
+            foreach (var entry in ops ?? new List<object>())
+                if (entry is Dictionary<string, object> op && op.Str("op") == "field" && op.Str("key") == "clockPercent")
+                    op.TryGetValue("value", out clock);
+            return ShadowAfterDesktop(chart, clock);
+        }
+
+        /// <summary>
+        /// Desktop's whole copy of the chart arrived ("Use desktop Chartroom chart"). The chart in the game's save is the
+        /// authority, and desktop shows a game chart read-only unless the game is connected, so its copy holds no edits
+        /// of its own: the game keeps its chart. The shadow takes desktop's copy and is stale, so the next Diff sends the
+        /// game's chart back and desktop ends up with it, whichever version the player picked.
+        /// </summary>
+        public static ChartShadow TakeDesktopCopy(ChartData chart, Dictionary<string, object> desktopChart)
+        {
+            var shadow = CreateShadow(desktopChart ?? new Dictionary<string, object>(), chart.SyncVersion - 1);
+            // A field the game leaves out (an unnamed parchment's name, defaults) is not sent as empty: desktop would
+            // read an empty name as "Uncharted Sea" and find the chart differs again next time.
+            var json = chart.ToJson();
+            foreach (string field in ChartFields)
+                if (!json.ContainsKey(field)) shadow.Fields[field] = SimpleJson.Stringify(null);
+            return shadow;
+        }
+
+        /// <summary>
+        /// The game owns the clock (TimeScale sets it), so a clockPercent desktop sends is never taken. The shadow keeps
+        /// desktop's value instead, so the next Diff sends the game's back and desktop counts the same miles.
+        /// </summary>
+        private static ChartShadow ShadowAfterDesktop(ChartData chart, object desktopClock)
+        {
+            var shadow = CreateShadow(chart);
+            string sent = SimpleJson.Stringify(desktopClock);
+            if (desktopClock != null && sent != shadow.Fields["clockPercent"])
+            {
+                shadow.Fields["clockPercent"] = sent;
+                shadow.Version = chart.SyncVersion - 1;
             }
             return shadow;
         }
@@ -186,15 +230,6 @@ namespace ChartroomAtSea
             chart.CopySyncedFrom(updated);
             chart.ApplyExternalOpsToHistory(ops);
             return true;
-        }
-
-        /// <summary>Replaces synced chart content with desktop's copy (used when the player picks "Use desktop Chartroom chart"), recorded as an undo step.</summary>
-        public static void ApplyReplace(ChartData chart, Dictionary<string, object> desktopChartJson)
-        {
-            if (chart == null || desktopChartJson == null) return;
-            chart.Record();
-            var updated = ChartData.FromJson(desktopChartJson);
-            chart.CopySyncedFrom(updated);
         }
 
         internal static bool ApplyOpsToJson(Dictionary<string, object> json, List<object> ops)

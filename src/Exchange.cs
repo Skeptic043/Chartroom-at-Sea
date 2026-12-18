@@ -31,7 +31,7 @@ namespace ChartroomAtSea
 
         private ChartData FullSnapshot()
         {
-            var copy = new ChartData();
+            var copy = new ChartData { MilesClock = MilesClock };
             copy.ReplaceContent(this);
             return copy;
         }
@@ -159,6 +159,8 @@ namespace ChartroomAtSea
                 if ((data.Arr("comparisons")[i] as Dictionary<string, object>)?.Arr("points")?.Count != chart.Comparisons[i].Points.Count)
                     throw new InvalidDataException(invalid);
             if (chart.Searches.Exists(s => s.AnchorId != null && chart.Item(s.AnchorId) == null)) throw new InvalidDataException(invalid);
+            // Shared from a game with another clock: in this game's miles, everything where it was drawn.
+            chart.FollowClock(all: true);
             if (!drawing) return chart;
             foreach (var p in chart.Art) { p.Extra = null; p.GroupId = null; p.Locked = false; }
             return chart;

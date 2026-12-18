@@ -157,6 +157,19 @@ namespace ChartroomAtSea
         public List<ChartNote> Notes = new List<ChartNote>();
         public List<ChartDr> DrPositions = new List<ChartDr>();
         public double DrPercent = 10;
+        /// <summary>Whether 0.7.2 rescaled this chart's hand-placed search areas, and whether they have been checked
+        /// against their ports since (<see cref="CheckDrawnSearches"/>). A new chart has nothing to check.</summary>
+        internal bool SearchesKept = true, SearchesChecked = true;
+        /// <summary>The game clock this chart's miles are in (<see cref="FollowClock"/>), saved as its clockPercent.</summary>
+        internal double MilesClock = ClockPercent;
+        // The clock the chart's miles were in when it was read, for the areas still waiting for their check.
+        private double loadedClock = ClockPercent;
+        // The game clock the chart was saved at, if it says: a chart from before 0.7.0 kept no game clock, and its
+        // recorded missions kept Voyage Recorder's miles as they were read.
+        private double? savedGameClock;
+        // Read from a save and not yet checked: its doubtful areas wait for CheckDrawnSearches.
+        private bool checkDue;
+        private const double MaxDrHours = 1000;
         /// <summary>The route's planning speed (desktop's chart speedKn).</summary>
         public double SpeedKn = 6;
         /// <summary>Day of the year chosen on the Climate winds slider; null follows the latest recorded day.</summary>
@@ -1243,7 +1256,7 @@ namespace ChartroomAtSea
         {
             "view", "layout", "layers", "features", "measures", "segments", "measureSpeedKn", "route", "savedRoutes", "winds",
             "searches", "notes", "artwork", "imageAssets", "strokes", "drPositions", "drPercent", "speedKn", "climateDay",
-            "track", "navigatorFixes", "visits", "comparisons", "dismissedNotes", "dismissedFixes", "recording", "compareStartId", "followLive", "printedMap", "gameMiles"
+            "track", "navigatorFixes", "visits", "comparisons", "dismissedNotes", "dismissedFixes", "recording", "compareStartId", "followLive", "printedMap", "gameMiles", "searchesKept", "searchesChecked"
         };
 
         /// <summary>The fields of a JSON object other than the ones named, or null when there are none.</summary>
@@ -1277,11 +1290,100 @@ namespace ChartroomAtSea
 
         private static readonly string[] Sizes = { "tiny", "small", "normal", "large" };
 
+        /// <summary>
+        /// Puts the chart's miles in the game clock's: every stored distance is converted by the ratio of the clocks,
+        /// in the undo history too, so nothing moves on the map; only the miles it reads change. Areas still waiting
+        /// for their one-time check (<see cref="CheckDrawnSearches"/>) are left to it, unless <paramref name="all"/>.
+        /// </summary>
+        internal void FollowClock(bool all = false)
+        {
+            if (MilesClock == ClockPercent) return;
+            double ratio = ClockPercent / MilesClock;
+            bool Waits(ChartSearch search) => !all && checkDue && (IsRecorded(search) ? !search.Extra.ContainsKey("clock") : !SearchesChecked);
+            void Convert(List<ChartSearch> searches, List<ChartFeature> features, List<ChartDr> drs)
+            {
+                foreach (var search in searches)
+                    if (!Waits(search)) search.DistanceNm = Math.Min(ChartGeometry.MaxRangeNm, search.DistanceNm * ratio);
+                foreach (var feature in features) feature.RangeNm = Math.Min(ChartGeometry.MaxRangeNm, feature.RangeNm * ratio);
+                // A dead reckoning's hours are game hours: the same sailing counts more of them on a faster clock.
+                foreach (var dr in drs) { dr.SigmaNm = Math.Min(ChartGeometry.MaxRangeNm, dr.SigmaNm * ratio); dr.Hours = Math.Min(MaxDrHours, dr.Hours * ratio); }
+            }
+            Convert(Searches, Features, DrPositions);
+            foreach (var history in new[] { undo, redo })
+            foreach (var state in history)
+            {
+                if (state.Replacement != null) state.Replacement.FollowClock(true);
+                else Convert(state.Searches, state.Features, state.DrPositions);
+            }
+            MilesClock = ClockPercent;
+            MarkSyncedDirty();
+        }
+
+        /// <summary>
+        /// Once per save load: converts the chart to the game clock, then settles the areas older versions left in
+        /// doubt, straight to today's miles. Before 0.7.0 a chart counted 140 miles a degree whatever the clock;
+        /// 0.7.0 moved hand-placed areas to the game's miles, 0.7.2 then halved every one of them, and recorded
+        /// missions kept the miles of whatever clock Voyage Recorder read them at. Each doubtful area keeps the
+        /// reading that puts it nearest the port it names, or the likeliest one with no port. Returns how many moved.
+        /// </summary>
+        internal int CheckDrawnSearches(Func<string, GeoPoint?> portAt)
+        {
+            FollowClock();
+            if (!checkDue) return 0;
+            double now = ClockPercent, saved = loadedClock, savedGame = savedGameClock ?? now;
+            int changed = 0;
+            foreach (var search in Searches)
+            {
+                double d = search.DistanceNm;
+                double[] readings;
+                if (IsRecorded(search))
+                {
+                    if (search.Extra.ContainsKey("clock")) continue;
+                    // Read at the clock it was saved with, at the normal clock, or at today's.
+                    readings = new[] { d * now / savedGame, d * now / 100, d };
+                    search.Extra["clock"] = now;
+                }
+                else if (!SearchesChecked)
+                    // 0.7.2's halving undone, or kept; drawn in game miles, or on the old 140-a-degree chart.
+                    readings = SearchesKept ? new[] { d * now / saved, d * 100 / saved * now / saved } : new[] { d * now / 100, d * now / saved };
+                else continue;
+                var port = PortOf(search, portAt);
+                double pick = readings[0];
+                if (port != null)
+                    foreach (double reading in readings)
+                        if (Gap(search, reading, port.Value, MilesPerDegree) < Gap(search, pick, port.Value, MilesPerDegree)) pick = reading;
+                pick = Math.Min(ChartGeometry.MaxRangeNm, pick);
+                // Until now the area was drawn at its stored miles in today's clock.
+                if (Math.Abs(pick - d) > 1e-9 * Math.Max(1, d)) changed++;
+                search.DistanceNm = pick;
+            }
+            SearchesKept = SearchesChecked = true;
+            loadedClock = now;
+            savedGameClock = now;
+            checkDue = false;
+            return changed;
+        }
+
+        private static bool IsRecorded(ChartSearch search) =>
+            search.Extra != null && search.Extra.TryGetValue("recorded", out var recorded) && recorded is bool kept && kept;
+
+        private static GeoPoint? PortOf(ChartSearch search, Func<string, GeoPoint?> portAt) =>
+            portAt(search.Label) ?? (search.IslandId != null ? portAt(IslandCatalog.Find(search.IslandId)?.Name) : null);
+
+        // How far, in degrees, the area's centre would be from the port.
+        private static double Gap(ChartSearch search, double nm, GeoPoint port, double milesPerDegree)
+        {
+            double radians = search.Bearing * Math.PI / 180, degrees = nm / milesPerDegree;
+            return Math.Sqrt(Math.Pow(search.Lat + Math.Cos(radians) * degrees - port.Lat, 2) + Math.Pow(search.Lon + Math.Sin(radians) * degrees - port.Lon, 2));
+        }
+
         public Dictionary<string, object> ToJson()
         {
             var json = new Dictionary<string, object>(Extra);
-            json["clockPercent"] = ClockPercent;
+            json["clockPercent"] = MilesClock;
             json["gameMiles"] = true;
+            if (SearchesKept) json["searchesKept"] = true;
+            if (SearchesChecked) json["searchesChecked"] = true;
             if (Print != null) json["printedMap"] = Print.Id;
             var layers = new Dictionary<string, object>();
             foreach (var pair in Layers) layers[pair.Key] = pair.Value;
@@ -1548,22 +1650,21 @@ namespace ChartroomAtSea
                 {
                     T = t != null && t.Value >= 0 ? t : null, SigmaNm = Clamp(f.Num("sigmaNm") ?? 0, 0, ChartGeometry.MaxRangeNm), Label = Text(f, "label", 100),
                     Course = ChartGeometry.Normalize(f.Num("course") ?? 0), SpeedKn = Clamp(f.Num("speedKn") ?? 0, 0, 40),
-                    Hours = Clamp(f.Num("hours") ?? 0, 0, 1000), Percent = Clamp(f.Num("percent") ?? 0, 0, 100),
+                    Hours = Clamp(f.Num("hours") ?? 0, 0, MaxDrHours), Percent = Clamp(f.Num("percent") ?? 0, 0, 100),
                     CreatedAt = f.Str("createdAt", ""), FromLat = fromLat.Value, FromLon = fromLon.Value, FromLabel = from?.Str("label", "") ?? ""
                 };
                 if (Take(f, position, "t", "sigmaNm", "label", "course", "speedKn", "hours", "percent", "createdAt", "from")) chart.DrPositions.Add(position);
             }
             chart.DrPercent = Clamp(json.Num("drPercent") ?? chart.DrPercent, 0, 100);
             chart.ReadVoyage(json, ids);
+            chart.SearchesKept = json.Bool("searchesKept") ?? false;
+            chart.SearchesChecked = json.Bool("searchesChecked") ?? false;
+            // Before 0.7.0 a chart counted 140 miles a degree, the normal clock's, whatever the game clock.
+            chart.MilesClock = chart.loadedClock = !(json.Bool("gameMiles") ?? false) ? 100
+                : json.Num("clockPercent") is double saved ? Clamp(saved, MinClockPercent, MaxClockPercent) : ClockPercent;
+            chart.savedGameClock = json.Bool("gameMiles") ?? false ? chart.MilesClock : (double?)null;
+            chart.checkDue = true;
             chart.FollowAnchors();
-            // Before 0.6.1 a chart counted 140 miles a degree whatever the game clock. Areas and DR circles were
-            // sized on the chart, so they are rescaled once to stay where they were drawn (as desktop does).
-            if (!(json.Bool("gameMiles") ?? false) && ClockPercent != 100)
-            {
-                double scale = ClockPercent / 100;
-                foreach (var feature in chart.Features) feature.RangeNm = Math.Min(ChartGeometry.MaxRangeNm, feature.RangeNm * scale);
-                foreach (var dr in chart.DrPositions) dr.SigmaNm *= scale;
-            }
             return chart;
         }
     }
