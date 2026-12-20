@@ -123,6 +123,31 @@ namespace ChartroomAtSea
 
         public ChartData Get(int item) => charts.TryGetValue(item, out var chart) ? chart : null;
 
+        /// <summary>Gives a new parchment a ready-made chart, such as a found one.</summary>
+        public void Set(int item, ChartData chart)
+        {
+            if (item > 0 && chart != null) charts[item] = chart;
+        }
+
+        /// <summary>
+        /// Forgets the charts of items the game no longer has (sold, broken, or found at sea and left behind), so
+        /// they are not saved. <paramref name="items"/> is every item the game is about to save.
+        /// </summary>
+        public int Prune(ICollection<int> items)
+        {
+            if (items == null || items.Count == 0) return 0;
+            int removed = 0;
+            foreach (int id in new List<int>(charts.Keys))
+            {
+                if (items.Contains(id)) continue;
+                charts.Remove(id);
+                synced.Remove(id);
+                sizes.Remove(id);
+                removed++;
+            }
+            return removed;
+        }
+
         public ChartData GetOrCreate(int item)
         {
             if (item <= 0) return null;

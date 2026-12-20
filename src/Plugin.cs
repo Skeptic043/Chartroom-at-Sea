@@ -7,13 +7,16 @@ using HarmonyLib;
 namespace ChartroomAtSea
 {
     [BepInPlugin(Guid, Name, Version)]
+    [BepInDependency(FoundLoot.WrecksId, BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency(FoundLoot.BarrelsId, BepInDependency.DependencyFlags.SoftDependency)]
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Guid = "com.skeptic043.sailwind.chartroomatsea";
         public const string Name = "Chartroom at Sea";
-        public const string Version = "0.7.6";
+        public const string Version = "0.8.0";
 
         internal static ManualLogSource Log;
+        internal static Plugin Instance;
         // Sailwind plays one game per launch (quitting exits the game). A new game starts with no charts; loading
         // a save replaces them with the save's own in LoadModData, before any loaded parchment draws itself.
         internal static readonly ChartStore Store = new ChartStore();
@@ -112,6 +115,7 @@ namespace ChartroomAtSea
         private void Awake()
         {
             Log = Logger;
+            Instance = this;
             ChartKey = Config.Bind("Controls", "Chart key", new KeyboardShortcut(UnityEngine.KeyCode.E),
                 "Opens the chart you are looking at, and puts it down again.");
             RightClickTool = Config.Bind("Controls", "Right click tool", "Measure",
@@ -212,6 +216,7 @@ namespace ChartroomAtSea
             Patch(harmony, typeof(LookUI), "ShowLookText", nameof(Patches.ShowLookTextPostfix), prefix: false);
             Patch(harmony, typeof(ShipItemFoldable), "OnLoad", nameof(Patches.FoldableLoadPostfix), prefix: false);
             Patch(harmony, typeof(ShipItem), "UpdateLookText", nameof(Patches.UpdateLookTextPostfix), prefix: false);
+            FoundLoot.Install(Config);
         }
 
         /// <summary>Every sea chart and game chart, drawn again.</summary>
@@ -339,7 +344,7 @@ namespace ChartroomAtSea
 
         private static class Patches
         {
-            internal static void DirectoryStartPrefix(PrefabsDirectory __instance) => Guard(() => { ParchmentTemplate.Register(__instance); ChartShops.StockLoaded(); });
+            internal static void DirectoryStartPrefix(PrefabsDirectory __instance) => Guard(() => { ParchmentTemplate.Register(__instance); ChartBottle.Register(__instance); ChartShops.StockLoaded(); });
 
             internal static void LoadModDataPostfix() => Guard(() =>
             {
@@ -348,6 +353,7 @@ namespace ChartroomAtSea
                 // Older charts are rescaled to the clock as they are read, so it is read first.
                 ReadClock();
                 string error = Store.Load(text);
+                FoundLoot.Load(GameState.modData);
                 searchCheckDue = error == null;
                 if (error != null)
                     Log.LogError("Charts in this save could not be read (" + error + "). They are left untouched and new chart edits will not be saved.");
@@ -357,7 +363,21 @@ namespace ChartroomAtSea
                 RedrawAllParchments();
             });
 
-            internal static void SaveModDataPrefix() => Guard(() => Store.WriteTo(GameState.modData));
+            internal static void SaveModDataPrefix() => Guard(() =>
+            {
+                // Charts of items the game no longer has (sold, broken, or found at sea and left behind) go too.
+                var items = new System.Collections.Generic.HashSet<int>();
+                foreach (var saveable in SaveLoadManager.instance.GetCurrentPrefabs())
+                    if (saveable) items.Add(saveable.instanceId);
+                // Items on a boat out of range, in a house on an unloaded island or on a sunk boat are kept as data
+                // only, and saved from there, as the game saves them.
+                foreach (var owner in SaveLoadManager.instance.GetCurrentObjects())
+                    if (owner && owner.localItems && owner.localItems.HasLocalItems())
+                        foreach (var data in owner.localItems.GetCachedItems()) items.Add(data.instanceId);
+                Store.Prune(items);
+                Store.WriteTo(GameState.modData);
+                FoundLoot.Bag.WriteTo(GameState.modData);
+            });
 
             // Escape at the chart puts it down; the settings menu opens only when no chart is open.
             internal static bool StartMenuLateUpdatePrefix()

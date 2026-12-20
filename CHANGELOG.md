@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+
+### New
+- Charts can be found in bottles among [Message in a Bottle](https://github.com/Viking-D-Mike/MessageInABottle) shipwrecks and in [Books & Paints](https://github.com/Viking-D-Mike/BooksAndPaints) castaway barrels
+- Added 48 premade charts to find. You can add your own editable PNGs or Chartroom JSON exports in `BepInEx/config/ChartroomAtSea/Found`
+- Added `Chance`, `Premade charts`, `Custom charts`, `Sailor charts`, `Regional surveys`, `Trade routes`, `Voyage logs` and `Unknown lands` under `Found charts` in the config
+
 ## 0.7.6
 
 ### Fixed

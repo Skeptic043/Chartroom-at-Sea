@@ -76,8 +76,107 @@ namespace ChartroomAtSea.Tests
             Run("realism toggles hide coordinates, time, and distance/bearing cleanly", RealismHideTogglesWork);
             Run("Map winds and Climate winds panel compute and lay out cleanly", WindsAndClimatePanelWork);
             Run("? menu, Controls card and spotlight tutorial fit and pass through clicks", QuestionMenuAndTutorialWork);
+            Run("found charts all turn up once before any comes again", FoundBagRounds);
+            Run("found charts added or switched off mid-round never repeat", FoundBagChanges);
+            Run("the premade found charts and found chart files read as charts", FoundChartFilesRead);
+            Run("charts of items the game no longer has are not saved", StorePrunesGoneItems);
             Console.WriteLine(failures == 0 ? "All tests passed." : failures + " test(s) failed.");
             return failures == 0 ? 0 : 1;
+        }
+
+        private static List<string> Draw(FoundBag bag, IList<string> available, int count, Random random)
+        {
+            var drawn = new List<string>();
+            for (int i = 0; i < count; i++) drawn.Add(bag.Next(available, n => random.Next(n)));
+            return drawn;
+        }
+
+        private static void FoundBagRounds()
+        {
+            var keys = Enumerable.Range(0, 7).Select(i => "chart" + i).ToList();
+            for (int seed = 0; seed < 200; seed++)
+            {
+                var random = new Random(seed);
+                var bag = new FoundBag();
+                var first = Draw(bag, keys, 7, random);
+                Check(first.Distinct().Count() == 7, "a chart repeated within the first round");
+                // Saved and loaded between rounds, as when the player saves.
+                var reloaded = new FoundBag();
+                Check(reloaded.Load(bag.Serialize()) == null, "order did not reload");
+                var second = Draw(reloaded, keys, 7, random);
+                Check(second.Distinct().Count() == 7, "a chart repeated within the second round");
+                Check(second[0] != first[6], "a new round began with the chart found last");
+                // Saved mid-round: the round goes on where it was.
+                var mid = new FoundBag();
+                var start = Draw(mid, keys, 3, random);
+                var resumed = new FoundBag();
+                resumed.Load(mid.Serialize());
+                var rest = Draw(resumed, keys, 4, random);
+                Check(start.Concat(rest).Distinct().Count() == 7, "a reloaded round repeated a chart");
+            }
+            Check(new FoundBag().Next(new List<string>(), n => 0) == null, "a chart came from nothing");
+            Check(new FoundBag().Load("not json") != null, "unreadable order was accepted");
+        }
+
+        private static void FoundBagChanges()
+        {
+            for (int seed = 0; seed < 200; seed++)
+            {
+                var random = new Random(seed);
+                var bag = new FoundBag();
+                var keys = new List<string> { "a", "b", "c", "d" };
+                var drawn = Draw(bag, keys, 2, random);
+                // A new custom chart joins the round; "a" or whichever is left is switched off for a while.
+                keys.Add("e");
+                string off = keys.First(k => !drawn.Contains(k));
+                var fewer = keys.Where(k => k != off).ToList();
+                drawn.AddRange(Draw(bag, fewer, 2, random));
+                drawn.AddRange(Draw(bag, keys, 1, random));
+                Check(drawn.Distinct().Count() == 5 && drawn.All(keys.Contains), "round with changes: " + string.Join(",", drawn));
+                Check(!drawn.Take(4).Contains(off), "a switched-off chart turned up");
+            }
+        }
+
+        private static void FoundChartFilesRead()
+        {
+            string folder = System.IO.Path.Combine(AppContext.BaseDirectory, "found");
+            var files = System.IO.Directory.GetFiles(folder, "*.json", System.IO.SearchOption.AllDirectories);
+            Check(files.Length >= 48, "premade charts missing: " + files.Length);
+            foreach (string path in files)
+            {
+                var entries = FoundChartFiles.Read("premade:" + System.IO.Path.GetFileName(path), System.IO.File.ReadAllBytes(path));
+                Check(entries.Count > 0, path + " has no chart");
+                bool otherWorld = path.Contains(System.IO.Path.DirectorySeparatorChar + "other-worlds" + System.IO.Path.DirectorySeparatorChar);
+                foreach (var entry in entries)
+                {
+                    var chart = entry.Read();
+                    Check(chart.AllItems().Any(), path + " read as an empty chart");
+                    Check(!string.IsNullOrEmpty(chart.Extra.Str("name")), path + " lost its name");
+                    if (otherWorld)
+                    {
+                        Check(!chart.Layer("islands") && !chart.Layer("grid"), path + " should hide base map layers");
+                        Check(chart.Art.Any(a => a.IsStroke), path + " should include drawn coastlines");
+                    }
+                }
+            }
+            // A chart shared as an editable PNG from either app is one chart, keyed by its file.
+            var shared = new ChartData();
+            shared.Features.Add(new ChartFeature { Id = "f", Name = "Rendezvous", Lat = 33, Lon = 12 });
+            byte[] png = ExchangePng.Embed(Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="), shared.Portable(false, "Rendezvous"));
+            var read = FoundChartFiles.Read("custom:rendezvous.chart.png", png);
+            Check(read.Count == 1 && read[0].Key == "custom:rendezvous.chart.png", "PNG key");
+            Check(read[0].Read().Features.Single().Name == "Rendezvous", "PNG chart");
+        }
+
+        private static void StorePrunesGoneItems()
+        {
+            var store = LoadedStore();
+            store.Set(11, new ChartData());
+            store.Set(22, new ChartData());
+            store.SetSize(22, 2f);
+            Check(store.Prune(new List<int>()) == 0 && store.Count == 2, "nothing known yet, yet charts were dropped");
+            Check(store.Prune(new List<int> { 11, 99 }) == 1, "prune count");
+            Check(store.Get(11) != null && store.Get(22) == null && store.Size(22) == 1f, "wrong chart dropped");
         }
 
         private static void Run(string name, Action test)

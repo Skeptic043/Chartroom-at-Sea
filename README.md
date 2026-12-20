@@ -47,6 +47,10 @@ Select the strokes you want to share and choose `File` > `Export drawing`. The P
 
 Editable PNGs open in both Chartroom at Sea and desktop Chartroom. Send the original file, as some sites remove the editable data. A full editable chart includes hidden items, notes and voyage data. Choose `Image only` to share just the visible layers.
 
+## Found charts
+
+With [Message in a Bottle](https://github.com/Viking-D-Mike/MessageInABottle) installed, a shipwreck may carry a chart in a bottle, and with [Books & Paints](https://github.com/Viking-D-Mike/BooksAndPaints) installed, a castaway barrel may hold a sea chart beside its book. Chartroom at Sea ships with 48 premade charts across five types. To add your own or charts other players share, put editable chart PNGs or desktop Chartroom JSON exports in `BepInEx/config/ChartroomAtSea/Found`.
+
 ## Configuration
 
 Settings are in `BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg` after the first launch, or in game with [BepInEx Configuration Manager](https://github.com/BepInEx/BepInEx.ConfigurationManager).
@@ -79,6 +83,14 @@ Settings are in `BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg` afte
 | `Hide coordinates` | Off | Hides latitude and longitude coordinates on the grid and in inspectors |
 | `Hide time readouts` | Off | Hides estimated passage time readouts on measure lines, kept lines, and routes |
 | `Hide distances` | Off | Hides distance readouts (`nm`) on measure lines, kept lines, and routes while leaving bearings visible |
+| `Chance` | `50` | Under `Found charts`, the percent chance that a shipwreck or castaway barrel brings a chart |
+| `Premade charts` | On | Under `Found charts`, lets the charts that come with Chartroom at Sea be found |
+| `Custom charts` | On | Under `Found charts`, lets the charts in the `Found` folder be found |
+| `Sailor charts` | On | Under `Found charts`, includes premade sailor's charts with routes, finds and searches |
+| `Regional surveys` | On | Under `Found charts`, includes premade surveys with anchorages, winds and distances |
+| `Trade routes` | On | Under `Found charts`, includes premade merchant routes with bearings and dead reckoning |
+| `Voyage logs` | On | Under `Found charts`, includes premade voyage logs with tracks and notes |
+| `Unknown lands` | On | Under `Found charts`, includes premade charts of lands not in Sailwind (drawn coastlines only) |
 | `Sync with desktop Chartroom` | On | Under `Sync`, allows opted-in charts to connect live to desktop Chartroom on `127.0.0.1` |
 | `Desktop Chartroom port` | `47821` | Under `Sync`, local port used to connect to desktop Chartroom |
 

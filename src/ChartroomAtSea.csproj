@@ -4,7 +4,7 @@
     <TargetFramework>netstandard2.0</TargetFramework>
     <AssemblyName>ChartroomAtSea</AssemblyName>
     <RootNamespace>ChartroomAtSea</RootNamespace>
-    <Version>0.7.6</Version>
+    <Version>0.8.0</Version>
     <Product>Chartroom at Sea</Product>
     <Description>Desktop Chartroom on a parchment in Sailwind.</Description>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
@@ -26,6 +26,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="..\assets\brushes\*.png" LogicalName="brush/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\assets\sounds\*.wav" LogicalName="sound/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\assets\found\**\*.json" LogicalName="found/%(RecursiveDir)%(Filename)%(Extension)" />
     <Reference Include="mscorlib">
       <HintPath>$(SailwindManaged)\mscorlib.dll</HintPath>
       <Private>false</Private>
@@ -40,6 +42,10 @@
     </Reference>
     <Reference Include="System">
       <HintPath>$(SailwindManaged)\System.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.AudioModule">
+      <HintPath>$(SailwindManaged)\UnityEngine.AudioModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.TerrainModule">

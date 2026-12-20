@@ -72,6 +72,9 @@ namespace ChartroomAtSea
             item.name = ItemName;
             item.sold = false;
             item.amount = 0f;
+            // Match the game's scrolls (91 scroll): buoyancy >= mass so unattached charts float instead of sinking.
+            item.mass = 0.1f;
+            item.buoyancy = 1.25f;
 
             foreach (string child in new[] { "chart button", "chart texture" })
             {

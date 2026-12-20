@@ -29,7 +29,10 @@ namespace ChartroomAtSea
         private Vector3 normalPosition;
         private cakeslice.Outline outlineComponent;
         private bool wasHeld;
+        private float ignoreAltUntil;
         public Transform Surface { get; private set; }
+
+        internal void IgnoreAltActivate(float seconds) => ignoreAltUntil = Time.unscaledTime + seconds;
 
         public int ItemId => saveable ? saveable.instanceId : 0;
         public bool Alive => this;
@@ -239,7 +242,7 @@ namespace ChartroomAtSea
         public override void OnAltActivate()
         {
             if (!sold) { base.OnAltActivate(); return; } // buys it, as with any shop item
-            if (ReferenceEquals(ChartMode.Current, this)) return;
+            if (ReferenceEquals(ChartMode.Current, this) || Time.unscaledTime < ignoreAltUntil) return;
             SetRolled(!Rolled);
             UISoundPlayer.instance.PlayParchmentSound();
         }

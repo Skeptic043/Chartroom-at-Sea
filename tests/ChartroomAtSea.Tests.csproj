@@ -31,10 +31,12 @@
     <Compile Include="..\src\ChartIcons.cs" Link="Shared\ChartIcons.cs" />
     <Compile Include="..\src\ChartMap.cs" Link="Shared\ChartMap.cs" />
     <Compile Include="..\src\ChartWinds.cs" Link="Shared\ChartWinds.cs" />
+    <Compile Include="..\src\FoundCharts.cs" Link="Shared\FoundCharts.cs" />
   </ItemGroup>
 
   <ItemGroup>
     <None Include="fixtures\**" CopyToOutputDirectory="PreserveNewest" LinkBase="fixtures" />
+    <None Include="..\assets\found\**" CopyToOutputDirectory="PreserveNewest" LinkBase="found" />
   </ItemGroup>
 
 </Project>
