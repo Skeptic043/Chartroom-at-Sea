@@ -13,7 +13,7 @@ namespace ChartroomAtSea
     {
         public const string Guid = "com.skeptic043.sailwind.chartroomatsea";
         public const string Name = "Chartroom at Sea";
-        public const string Version = "0.8.7";
+        public const string Version = "0.9.0";
 
         internal static ManualLogSource Log;
         internal static Plugin Instance;

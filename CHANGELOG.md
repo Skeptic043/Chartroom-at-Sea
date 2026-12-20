@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.8.7
+## 0.9.0
 
 ### New
 - Search areas with the same name now automatically hide redundant areas, matching desktop Chartroom. (thank you Dixit on Discord)
