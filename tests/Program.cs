@@ -72,13 +72,14 @@ namespace ChartroomAtSea.Tests
             Run("saves from 0.7.0 and 0.7.2 at 50% get each hand-placed search area back where it was drawn", ReleasedSaveSearchesComeBack);
             Run("missions recorded at another game clock land at their port", RecordedMissionsFollowTheirClock);
             Run("changing the game clock moves nothing on a chart", ClockChangeMovesNothing);
-            Run("Chartroom at Sea's chart wins whichever version the player picks on desktop", GameChartWinsOverDesktopCopy);
+            Run("choosing desktop takes its edits in game clock miles", DesktopCopyInGameMiles);
             Run("realism toggles hide coordinates, time, and distance/bearing cleanly", RealismHideTogglesWork);
             Run("Map winds and Climate winds panel compute and lay out cleanly", WindsAndClimatePanelWork);
             Run("? menu, Controls card and spotlight tutorial fit and pass through clicks", QuestionMenuAndTutorialWork);
             Run("found charts all turn up once before any comes again", FoundBagRounds);
             Run("found charts added or switched off mid-round never repeat", FoundBagChanges);
             Run("the premade found charts and found chart files read as charts", FoundChartFilesRead);
+            Run("found charts have no recording and synced ops/replacements keep custom items", FoundChartsAndSyncPreserveItems);
             Run("charts of items the game no longer has are not saved", StorePrunesGoneItems);
             Console.WriteLine(failures == 0 ? "All tests passed." : failures + " test(s) failed.");
             return failures == 0 ? 0 : 1;
@@ -165,7 +166,75 @@ namespace ChartroomAtSea.Tests
             byte[] png = ExchangePng.Embed(Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="), shared.Portable(false, "Rendezvous"));
             var read = FoundChartFiles.Read("custom:rendezvous.chart.png", png);
             Check(read.Count == 1 && read[0].Key == "custom:rendezvous.chart.png", "PNG key");
-            Check(read[0].Read().Features.Single().Name == "Rendezvous", "PNG chart");
+            var store = LoadedStore();
+            store.Set(1, shared);
+            store.SetSynced(1, true);
+            store.Set(2, read[0].Read());
+            store.Set(3, read[0].Read());
+            Check(!store.IsSynced(2) && !store.IsSynced(3), "found chart opted itself in");
+            store.SetSynced(2, true);
+            store.Get(2).Features.Single().Name = "Changed";
+            var reload = LoadedStore();
+            Check(reload.Load(store.Serialize()) == null && reload.ChartKey(2) == store.ChartKey(2), "found chart identity");
+            Check(reload.IsSynced(1) && reload.IsSynced(2) && !reload.IsSynced(3) && reload.ChartKey(1) != reload.ChartKey(2), "sync membership");
+            Check(reload.Get(1).Features.Single().Name == "Rendezvous" && reload.Get(3).Features.Single().Name == "Rendezvous" &&
+                reload.Get(2).Features.Single().Name == "Changed", "duplicate found charts shared edits");
+        }
+
+        private static void FoundChartsAndSyncPreserveItems()
+        {
+            var found = new ChartData();
+            found.AddLocation(30, 1).Name = "Wreck";
+            found.Recording = new Dictionary<string, object>
+            {
+                ["game"] = "save-1",
+                ["world"] = new Dictionary<string, object> { ["kind"] = "scrambled" },
+                ["islandOffsets"] = new List<object> { 9000.0, -18000.0 }
+            };
+            var portable = found.Portable(false, "Wreck");
+            var read = FoundChartFiles.Read("custom:wreck.json", System.Text.Encoding.UTF8.GetBytes(SimpleJson.Stringify(portable)))[0].Read();
+            Check(read.Recording == null, "found chart kept a recording");
+
+            var main = new ChartData();
+            main.AddLocation(30, 1).Name = "Mine";
+            var line = new ChartLine { Id = "line-1", Lat = 30, Lon = 1, EndLat = 31, EndLon = 2, Color = "blue" };
+            main.Lines.Add(line);
+            main.Recording = found.Recording;
+            var gameRef = new Dictionary<string, object>
+            {
+                ["gameId"] = "save-1", ["itemId"] = 1,
+                ["layout"] = new Dictionary<string, object> { ["kind"] = "scrambled", ["islandOffsets"] = new List<object> { 9000.0, -18000.0 } }
+            };
+            main.Extra["gameRef"] = gameRef;
+            var shadow = ChartSync.CreateShadow(main);
+
+            // Clearing recording via desktop ops leaves custom items and gameRef intact and diffs cleanly.
+            var clearRecording = new List<object>
+            {
+                new Dictionary<string, object> { ["op"] = "field", ["chartId"] = "game:save-1:1", ["key"] = "recording", ["value"] = null, ["base"] = main.Recording },
+                new Dictionary<string, object> { ["op"] = "field", ["chartId"] = "game:save-1:1", ["key"] = "gameRef", ["value"] = null, ["base"] = gameRef }
+            };
+            Check(ChartSync.ApplyOps(main, clearRecording), "clearing recording failed");
+            Check(main.Recording == null, "recording was not cleared");
+            Check(main.Features.Single().Name == "Mine" && main.Lines.Single().Id == "line-1", "custom items lost when recording cleared");
+            Check(main.Extra.ContainsKey("gameRef"), "gameRef op was not ignored by ChartSync");
+            var diff = ChartSync.Diff(shadow, "game:save-1:1", main);
+            Check(diff.OfType<Dictionary<string, object>>().Any(op => op.Str("op") == "field" && op.Str("key") == "recording"), "recording change not diffed");
+
+            // Taking a desktop copy with recording: null preserves custom desktop items and refuses duplicate IDs across lists.
+            var desktop = main.ToJson();
+            desktop.Remove("recording");
+            Check(ChartSync.TakeDesktopCopy(main, desktop) != null, "valid desktop copy without recording rejected");
+            Check(main.Features.Single().Name == "Mine" && main.Lines.Single().Id == "line-1" && main.Extra.ContainsKey("gameRef"),
+                "desktop copy without recording lost items or gameRef");
+
+            var dup = main.ToJson();
+            dup.Arr("segments")[0] = new Dictionary<string, object>(dup.Arr("segments")[0] as Dictionary<string, object>)
+            {
+                ["id"] = main.Features.Single().Id
+            };
+            Check(ChartSync.TakeDesktopCopy(main, dup) == null && main.Features.Single().Name == "Mine" && main.Lines.Single().Id == "line-1",
+                "desktop copy with duplicate id across lists overwrote parchment");
         }
 
         private static void StorePrunesGoneItems()
@@ -1678,10 +1747,7 @@ namespace ChartroomAtSea.Tests
             return SimpleJson.Stringify(json);
         }
 
-        // The chart in the game's save is the authority: desktop shows a game chart read-only unless the game is
-        // connected, so its copy never holds edits of its own. Desktop 0.17.9's copy of the fixture chart (its clock
-        // at 100% from the 0.7.0 "differs" dialog, distances unrepaired) is sent as "Use desktop Chartroom chart".
-        private static void GameChartWinsOverDesktopCopy()
+        private static void DesktopCopyInGameMiles()
         {
             double before = ChartData.ClockPercent;
             try
@@ -1693,7 +1759,12 @@ namespace ChartroomAtSea.Tests
                 var desktop = (Dictionary<string, object>)workspace.Arr("charts")[0];
                 desktop["clockPercent"] = 100.0;
                 desktop.Remove("view"); desktop.Remove("layers");
+                desktop["name"] = "Desktop edits";
                 var shadow = ChartSync.TakeDesktopCopy(chart, desktop);
+                Check(chart.Extra.Str("name") == "Desktop edits", "desktop edits were ignored");
+                var reloaded = LoadedStore(SaveOf(chart)).Get(7);
+                Check(reloaded.Searches.First(x => x.Id == "recorded").Extra.ContainsKey("clock"), "recorded distance left for a second correction");
+                Check(reloaded.CheckDrawnSearches(FixturePort) == 0, "desktop choice moved an area on reload");
                 Check(chart.Searches.First(x => x.Id == "hand").DistanceNm == 70, "desktop's copy moved the game's hand-placed area");
                 Check(shadow.Version != chart.SyncVersion, "the game's chart is not sent back");
                 // What desktop holds once it takes the game's ops. A field the game leaves out is not sent as empty,
@@ -1806,11 +1877,18 @@ namespace ChartroomAtSea.Tests
             var assets = payload.Arr("imageAssets");
             Check(assets != null && assets.Count == 1 && ((Dictionary<string, object>)assets[0]).Str("png") == "", "known asset PNG was not omitted");
 
-            // "Use desktop Chartroom chart" leaves the game's chart as it is (GameChartWinsOverDesktopCopy).
+            // The chosen chart replaces editable content, retaining the local view.
             var desktopChart = new ChartData();
             desktopChart.AddLocation(15, 35).Name = "Desktop replacement";
+            var incomplete = desktopChart.ToJson();
+            incomplete.Remove("artwork");
+            Check(ChartSync.TakeDesktopCopy(chart, incomplete) == null && chart.Features.Single().Id == localLoc.Id && chart.Art.Count > 0,
+                "incomplete desktop replacement overwrote the parchment");
             ChartSync.TakeDesktopCopy(chart, desktopChart.ToJson());
-            Check(chart.Features.Count == 1 && chart.Features[0].Id == localLoc.Id && Math.Abs(chart.ViewLon - savedLon) < 1e-9, "desktop's copy changed the game's chart");
+            Check(chart.Features.Count == 1 && chart.Features[0].Name == "Desktop replacement" && Math.Abs(chart.ViewLon - savedLon) < 1e-9, "desktop replacement or local view lost");
+
+            Check(chart.Undo() && chart.Features.Single().Id == localLoc.Id && chart.Art.Count > 0, "undo lost the replaced chart");
+            Check(chart.Redo() && chart.Features.Single().Name == "Desktop replacement", "redo lost the chosen chart");
 
             // Multi-stroke sync: incoming stroke op preserves existing strokes and round-trips pressures.
             var stroke1 = new ChartArt { Id = "stroke-1", Lat = 10, Lon = 20, Style = "fountain", Width = 4, BaseZoom = 30, Points = new double[] { 0, 0, 1, 1 }, Pressures = new double[] { 0.3, 0.9 } };

@@ -73,15 +73,30 @@ namespace ChartroomAtSea
             return ShadowAfterDesktop(chart, clock);
         }
 
-        /// <summary>
-        /// Desktop's whole copy of the chart arrived ("Use desktop Chartroom chart"). The chart in the game's save is the
-        /// authority, and desktop shows a game chart read-only unless the game is connected, so its copy holds no edits
-        /// of its own: the game keeps its chart. The shadow takes desktop's copy and is stale, so the next Diff sends the
-        /// game's chart back and desktop ends up with it, whichever version the player picked.
-        /// </summary>
+        /// <summary>Take the chosen edits, keeping the parchment's local settings and measuring in the game's miles.</summary>
         public static ChartShadow TakeDesktopCopy(ChartData chart, Dictionary<string, object> desktopChart)
         {
-            var shadow = CreateShadow(desktopChart ?? new Dictionary<string, object>(), chart.SyncVersion - 1);
+            // An absent collection is not a request to erase all of its items.
+            if (desktopChart?.Arr("route") == null) return null;
+            foreach (string key in ItemLists) if (desktopChart.Arr(key) == null) return null;
+            foreach (string key in SetLists) if (desktopChart.Arr(key) == null) return null;
+            var content = chart.ToJson();
+            foreach (var keys in new[] { ItemLists, SetLists, ChartFields })
+                foreach (string key in keys)
+                {
+                    if (desktopChart.TryGetValue(key, out var value) && value != null) content[key] = value;
+                    else content.Remove(key);
+                }
+            var chosen = ChartData.FromJson(content);
+            chosen.FollowClock(all: true);
+            var parsed = chosen.ToJson();
+            foreach (string key in ItemLists)
+                if (parsed.Arr(key)?.Count != desktopChart.Arr(key).Count) return null;
+            if (chosen.Route.Count != desktopChart.Arr("route").Count) return null;
+            chart.ReplaceSyncedContent(chosen);
+
+            // Send only normalization and clock corrections back to the chosen desktop copy.
+            var shadow = CreateShadow(desktopChart, chart.SyncVersion - 1);
             // A field the game leaves out (an unnamed parchment's name, defaults) is not sent as empty: desktop would
             // read an empty name as "Uncharted Sea" and find the chart differs again next time.
             var json = chart.ToJson();

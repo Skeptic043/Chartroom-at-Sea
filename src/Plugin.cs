@@ -13,7 +13,7 @@ namespace ChartroomAtSea
     {
         public const string Guid = "com.skeptic043.sailwind.chartroomatsea";
         public const string Name = "Chartroom at Sea";
-        public const string Version = "0.8.0";
+        public const string Version = "0.8.4";
 
         internal static ManualLogSource Log;
         internal static Plugin Instance;
@@ -75,6 +75,7 @@ namespace ChartroomAtSea
         // Set when a save's charts are read. Their search areas are checked against the ports once the game is playing,
         // after every mod has finished loading the save (Scrambled Seas moves the islands while it loads).
         private static bool searchCheckDue;
+        internal static bool WorldReady => GameState.playing && !searchCheckDue;
 
         private static void CheckSearchAreas()
         {

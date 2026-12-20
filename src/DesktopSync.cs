@@ -28,6 +28,7 @@ namespace ChartroomAtSea
         private readonly Dictionary<int, ChartSync.ChartShadow> shadows = new Dictionary<int, ChartSync.ChartShadow>();
         private readonly List<Dictionary<string, object>> deferredMessages = new List<Dictionary<string, object>>();
         private readonly HashSet<string> knownAssetIds = new HashSet<string>();
+        private readonly Dictionary<int, string> rejectedCopies = new Dictionary<int, string>();
 
         private CancellationTokenSource workerStop;
         private volatile bool connected;
@@ -35,6 +36,7 @@ namespace ChartroomAtSea
         private bool handshakeComplete;
         private float nextDiffTime;
         private int batchCounter;
+        private bool snapshotsPending, layoutPending;
         private int lastActiveItemId;
 
         public static bool IsConnected => instance != null && instance.connected && instance.handshakeComplete;
@@ -75,6 +77,7 @@ namespace ChartroomAtSea
             if (instance == null) return;
             instance.shadows.Clear();
             instance.deferredMessages.Clear();
+            instance.rejectedCopies.Clear();
             if (instance.handshakeComplete)
             {
                 instance.Enqueue(new Dictionary<string, object> { ["type"] = "game-save-unloaded" });
@@ -143,6 +146,7 @@ namespace ChartroomAtSea
             shadows.Clear();
             knownAssetIds.Clear();
             deferredMessages.Clear();
+            rejectedCopies.Clear();
             while (outgoing.TryDequeue(out _)) { }
         }
 
@@ -162,6 +166,7 @@ namespace ChartroomAtSea
                 shadows.Clear();
                 knownAssetIds.Clear();
                 deferredMessages.Clear();
+                rejectedCopies.Clear();
                 RedrawOpenParchment();
             }
 
@@ -182,7 +187,8 @@ namespace ChartroomAtSea
             if (!handshakeComplete || Time.unscaledTime < nextDiffTime) return;
             nextDiffTime = Time.unscaledTime + DiffIntervalSeconds;
             if (ChartMode.IsDrawingStroke) return;
-            SendPendingDiffs();
+            if (snapshotsPending) SendAllOptedInCharts();
+            else SendPendingDiffs();
         }
 
         private void HandleMessage(Dictionary<string, object> msg)
@@ -231,17 +237,38 @@ namespace ChartroomAtSea
             {
                 string chartId = msg.Str("chartId");
                 if (!TryFindSyncedChart(chartId, out int itemId, out var chart)) return;
-                var incomingChart = msg.Obj("chart");
-                if (incomingChart != null)
+                if (ChartMode.IsDrawingStroke && ChartMode.Current != null && ChartMode.Current.ItemId == itemId)
                 {
-                    shadows[itemId] = ChartSync.TakeDesktopCopy(chart, incomingChart);
-                    RedrawParchment(itemId);
+                    deferredMessages.Add(msg);
+                    return;
                 }
+                var incomingChart = msg.Obj("chart");
+                var shadow = ChartSync.TakeDesktopCopy(chart, incomingChart);
+                if (shadow == null)
+                {
+                    string signature = SimpleJson.Stringify(incomingChart);
+                    if (rejectedCopies.TryGetValue(itemId, out string last) && last == signature)
+                    {
+                        Plugin.Log.LogWarning("Incomplete desktop chart rejected again. Keeping the parchment without re-asking.");
+                        return;
+                    }
+                    rejectedCopies[itemId] = signature;
+                    Plugin.Log.LogWarning("Incomplete desktop chart. Keeping the parchment and requesting a new comparison.");
+                    SendChartSnapshot(itemId, chart);
+                    return;
+                }
+                rejectedCopies.Remove(itemId);
+                shadows[itemId] = shadow;
+                RedrawParchment(itemId);
             }
         }
 
         private void SendAllOptedInCharts()
         {
+            // LoadModData can run before Scrambled Seas has moved the islands for this save.
+            snapshotsPending = !Plugin.WorldReady;
+            if (snapshotsPending) return;
+            layoutPending = false;
             foreach (var pair in Plugin.Store.Entries)
             {
                 if (!Plugin.Store.IsSynced(pair.Key)) continue;
@@ -262,6 +289,8 @@ namespace ChartroomAtSea
 
         private void SendChartSnapshot(int itemId, ChartData chart)
         {
+            var layout = GameWorld.MapLayout();
+            if (layout == null) layoutPending = true;
             var payload = ChartSync.BuildChartPayload(chart, knownAssetIds);
             shadows[itemId] = ChartSync.CreateShadow(chart);
             var message = new Dictionary<string, object>
@@ -270,6 +299,7 @@ namespace ChartroomAtSea
                 ["gameId"] = Plugin.Store.GameId,
                 ["itemId"] = itemId,
                 ["saveSlot"] = SaveSlots.currentSlot,
+                ["layout"] = layout,
                 ["chart"] = payload
             };
             Enqueue(message);
@@ -277,6 +307,18 @@ namespace ChartroomAtSea
 
         private void SendPendingDiffs()
         {
+            // The save may have loaded before Scrambled Seas exposes its offsets. Send only the
+            // layout once available, without replaying chart contents or opening another conflict.
+            if (layoutPending && Plugin.WorldReady && GameWorld.MapLayout() is Dictionary<string, object> layout)
+            {
+                layoutPending = false;
+                foreach (int itemId in shadows.Keys)
+                    Enqueue(new Dictionary<string, object>
+                    {
+                        ["type"] = "game-ops", ["chartId"] = Plugin.Store.ChartKey(itemId),
+                        ["layout"] = layout, ["ops"] = new List<object>()
+                    });
+            }
             foreach (var pair in Plugin.Store.Entries)
             {
                 int itemId = pair.Key;

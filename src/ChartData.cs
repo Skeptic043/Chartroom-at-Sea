@@ -386,6 +386,17 @@ namespace ChartroomAtSea
             for (int i = redo.Count-1; i >= 0 && redo[i].Replacement == null; i--) mutate(redo[i]);
         }
 
+        internal void ReplaceSyncedContent(ChartData chosen)
+        {
+            Record(new State { Replacement = FullSnapshot() });
+            CopySyncedFrom(chosen);
+            MilesClock = chosen.MilesClock;
+            // Desktop omits the game's migration marker. These distances are already converted.
+            foreach (var search in Searches)
+                if (IsRecorded(search)) search.Extra["clock"] = MilesClock;
+            Selection.Clear();
+        }
+
         /// <summary>Replaces all synced chart content from <paramref name="source"/> while keeping local view, panels, and layers intact.</summary>
         internal void CopySyncedFrom(ChartData source)
         {

@@ -40,13 +40,37 @@ namespace ChartroomAtSea
                 Plugin.Log.LogWarning("Scrambled Seas was found, but not where it keeps its island moves, so the Map menu shows the islands where the game first puts them.");
         }
 
+        // A missing plugin or a disabled scramble means vanilla. Unreadable save data is inconclusive.
+        private static bool TryOffsets(out Vector3[] offsets)
+        {
+            offsets = null;
+            if (!Chainloader.PluginInfos.ContainsKey(ScrambledSeasId)) return true;
+            Resolve();
+            if (!(scrambleEnabled?.GetValue(null) is bool on)) return false;
+            if (!on) return true;
+            object container = saveContainer?.GetValue(null, null);
+            offsets = container?.GetType().GetProperty("islandOffsets")?.GetValue(container, null) as Vector3[];
+            return offsets != null && offsets.Length > 0;
+        }
+
+        // Game Link uses the same east/north metre pairs as a Voyage Recorder session.
+        public static Dictionary<string, object> MapLayout()
+        {
+            if (!TryOffsets(out var offsets)) return null;
+            if (offsets == null) return new Dictionary<string, object> { ["kind"] = "vanilla" };
+            var pairs = new List<object>(2 * offsets.Length);
+            foreach (var offset in offsets)
+            {
+                pairs.Add((double)offset.x);
+                pairs.Add((double)offset.z);
+            }
+            return new Dictionary<string, object> { ["kind"] = "scrambled", ["islandOffsets"] = pairs };
+        }
+
         /// <summary>Scrambled Seas moves game island n by islandOffsets[n - 1], in metres east (x) and north (z).</summary>
         private static GeoPoint? ScrambledOffset(int number)
         {
-            Resolve();
-            if (saveContainer == null || !(scrambleEnabled.GetValue(null) is bool on) || !on) return new GeoPoint(0, 0);
-            object container = saveContainer.GetValue(null, null);
-            if (!(container?.GetType().GetProperty("islandOffsets")?.GetValue(container, null) is Vector3[] offsets)) return new GeoPoint(0, 0);
+            if (!TryOffsets(out var offsets) || offsets == null) return new GeoPoint(0, 0);
             if (number - 1 >= offsets.Length) return null; // not in this scrambled world
             var offset = offsets[number - 1];
             return new GeoPoint(offset.z / MetresPerDegree, offset.x / MetresPerDegree);

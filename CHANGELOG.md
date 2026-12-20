@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.4
+
+### Fixed
+- Synced charts now send the save's island positions (vanilla or [Scrambled Seas](https://github.com/NANDbrew/scrambled-seas)) to [Sailwind Chartroom](https://github.com/Skeptic043/sailwind-chartroom) once the world finishes loading, instead of relying on a recording or imported world file (thanks Trepnick on Discord for the report)
+
 ## 0.8.0
 
 ### New
