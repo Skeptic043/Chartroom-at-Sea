@@ -8,6 +8,7 @@ namespace ChartroomAtSea
     /// <summary>A recorded or manually marked position along the chart's track.</summary>
     internal sealed class ChartTrackPoint : ChartItem
     {
+        public string Name = "";
         public string Day = "", Time = "", Wind = "", Boat = "", Source = "voyage", Event = "", MarkId = "";
         public double? T, Utc, WindDeg, WindKnots, WindSpeed, Course, Knots, Hull;
         public bool NewSession, NewGame, JoinPrevious;
@@ -15,6 +16,25 @@ namespace ChartroomAtSea
         public bool HasTime => T.HasValue && !double.IsNaN(T.Value) && !double.IsInfinity(T.Value);
         public bool IsManual => Event == "mark" || Event == "race-start" || Event == "race-checkpoint" || Event == "race-finish" || Source == "manual";
         public ChartTrackPoint Copy() => (ChartTrackPoint)Clone();
+
+        // A recording is replayed on reconnect. Retain the original reading when a
+        // position moves so the edited tail still identifies the last imported line.
+        public (double? Time, double Lat, double Lon) Reading
+        {
+            get
+            {
+                var raw = Extra?.Obj("recordedPosition");
+                return raw == null ? (T, Lat, Lon) : (raw.Num("t"), raw.Num("lat") ?? Lat, raw.Num("lon") ?? Lon);
+            }
+        }
+
+        public void RememberReading(ChartTrackPoint original)
+        {
+            if (Source != "voyage" || Extra?.Obj("recordedPosition") != null) return;
+            var reading = original.Reading;
+            Extra = Extra == null ? new Dictionary<string, object>() : new Dictionary<string, object>(Extra);
+            Extra["recordedPosition"] = new Dictionary<string, object> { ["t"] = reading.Time, ["lat"] = reading.Lat, ["lon"] = reading.Lon };
+        }
     }
 
     /// <summary>A Virtual Crew navigator position fix: latitude, longitude, or both, with error margin.</summary>
@@ -535,8 +555,11 @@ namespace ChartroomAtSea
 
         public static bool SameTrackPosition(ChartTrackPoint a, ChartTrackPoint b)
         {
-            if (Math.Abs(a.Lat - b.Lat) >= 1e-7 || Math.Abs(a.Lon - b.Lon) >= 1e-7) return false;
-            return a.HasTime ? b.HasTime && Math.Abs(a.T.Value - b.T.Value) < 1e-6 : !b.HasTime;
+            if (a.Source != b.Source || a.Event != b.Event || a.MarkId != b.MarkId || a.Utc != b.Utc) return false;
+            var x = a.Reading;
+            var y = b.Reading;
+            if (Math.Abs(x.Lat - y.Lat) >= 1e-7 || Math.Abs(x.Lon - y.Lon) >= 1e-7) return false;
+            return x.Time.HasValue ? y.Time.HasValue && Math.Abs(x.Time.Value - y.Time.Value) < 1e-6 : !y.Time.HasValue;
         }
 
         public static List<ChartTrackPoint> JoinRecording(List<ChartTrackPoint> existing, List<ChartTrackPoint> incoming, out bool matched)
@@ -742,18 +765,20 @@ namespace ChartroomAtSea
             return SameName(f.Name, name) && NearRoot(f.Lat, f.Lon, rootLat, rootLon);
         }
 
-        private static void ResolveAreas(ChartData chart, string name, string catalogId, double? pLat = null, double? pLon = null)
+        internal static void ResolveAreas(ChartData chart, string name, string catalogId, double? pLat = null, double? pLon = null, bool manual = false)
         {
             bool hasPoint = pLat.HasValue && pLon.HasValue;
             var pt = hasPoint ? new GeoPoint(pLat.Value, pLon.Value) : default;
             Predicate<ChartFeature> matchArea = area =>
-                area.IsArea && SameName(area.Name, name) &&
+                (!manual || !area.Locked) && area.IsArea && SameName(area.Name, name) &&
                 (!hasPoint || ChartGeometry.DistanceNm(area.At, pt) <= area.RangeNm);
             Predicate<ChartSearch> matchSearch = search =>
+                (!manual || !search.Locked) &&
                 ((!string.IsNullOrEmpty(catalogId) && search.IslandId == catalogId) || SameName(search.Label, name)) &&
                 (!hasPoint || ChartGeometry.InsideSearch(search, pt));
             chart.Features.RemoveAll(matchArea);
             chart.Searches.RemoveAll(matchSearch);
+            if (manual) return;
             chart.ApplyToHistory(s => { s.Features.RemoveAll(matchArea); s.Searches.RemoveAll(matchSearch); });
         }
 
@@ -762,7 +787,12 @@ namespace ChartroomAtSea
         {
             bool changed = false;
 
-            if (found.Session != null) { chart.Recording = found.Session; changed = true; }
+            if (found.Session != null)
+            {
+                chart.Recording = found.Session;
+                chart.ApplyToHistory(s => s.Recording = found.Session);
+                changed = true;
+            }
             else if (found.Climate != null && chart.Recording != null) { chart.Recording["climate"] = found.Climate; changed = true; }
             if (found.Keys != null) { chart.RecorderKeys = found.Keys; changed = true; }
 
@@ -781,7 +811,12 @@ namespace ChartroomAtSea
                 var known = new HashSet<string>();
                 foreach (var v in chart.Visits) known.Add(v.Key);
                 foreach (var v in found.Visits)
-                    if (known.Add(v.Key)) { chart.Visits.Add(v); changed = true; }
+                    if (known.Add(v.Key))
+                    {
+                        chart.Visits.Add(v);
+                        chart.ApplyToHistory(s => { if (!s.Visits.Exists(old => old.Key == v.Key)) s.Visits.Add(v); });
+                        changed = true;
+                    }
             }
 
             // New recorder notes (deduped by recorderId and dismissedNotes).
@@ -939,7 +974,22 @@ namespace ChartroomAtSea
             // Track positions.
             if (found.Points.Count > 0)
             {
-                var fresh = firstRun ? JoinRecording(chart.Track, found.Points, out _) : found.Points;
+                var fresh = found.Points;
+                if (firstRun)
+                {
+                    fresh = JoinRecording(chart.Track, found.Points, out bool matched);
+                    // A file may already contain a later sample than the last live
+                    // point. Do not add that sample again when the log is replayed.
+                    if (matched && fresh.Count > 0) fresh = chart.NewPositions(fresh);
+                }
+                // A poll contains only newly read lines. A matching tail does not
+                // establish that the other lines in this batch were imported too.
+                else if (chart.FollowLive && found.Points[0].Source == "voyage" && !found.Points[0].NewGame)
+                {
+                    var tail = chart.Track.FindLast(p => p.Source == "voyage");
+                    if (tail != null && found.Points[0].T <= tail.Reading.Time)
+                        fresh = chart.NewPositions(found.Points);
+                }
                 if (fresh.Count > 0)
                 {
                     chart.Track.AddRange(fresh);
@@ -977,7 +1027,7 @@ namespace ChartroomAtSea
                 Id = NewId("track"),
                 Lat = Clamp(lat, -90, 90),
                 Lon = Clamp(lon, -180, 180),
-                Source = "manual",
+                Source = "plotted",
                 Event = "mark",
                 Locked = false
             };
@@ -1017,13 +1067,27 @@ namespace ChartroomAtSea
 
         public ChartComparison FindComparison(string id) => Comparisons.Find(c => c.Id == id);
 
+        // File import and the next live poll can overlap. Two events at a stopped
+        // boat can share both coordinates and game time, including a manual mark.
+        public List<ChartTrackPoint> NewPositions(List<ChartTrackPoint> incoming)
+        {
+            var known = new HashSet<(string, (double?, double, double), string, string, double?)>();
+            for (int i = LatestGameStart; i < Track.Count; i++)
+            {
+                var p = Track[i];
+                known.Add((p.Source, p.Reading, p.Event, p.MarkId, p.Utc));
+            }
+            return incoming.FindAll(p => !known.Contains((p.Source, p.Reading, p.Event, p.MarkId, p.Utc)));
+        }
+
+        public int LatestGameStart => Math.Max(0, Track.FindLastIndex(p => p.NewGame && p.Source == "voyage"));
+
         public List<ChartTrackPoint> ExportableTrackPoints()
         {
-            var pts = Track.FindAll(p => p.Source == "voyage" && p.HasTime);
-            int latest = -1;
-            for (int i = pts.Count - 1; i >= 0; i--)
-                if (pts[i].NewGame) { latest = i; break; }
-            return latest > 0 ? pts.GetRange(latest, pts.Count - latest) : pts;
+            var points = new List<ChartTrackPoint>();
+            for (int i = LatestGameStart; i < Track.Count; i++)
+                if (Track[i].Source == "voyage" && Track[i].HasTime) points.Add(Track[i]);
+            return points;
         }
 
         public bool OwnVoyageStart(out List<ChartTrackPoint> points, out double startT)
@@ -1065,6 +1129,7 @@ namespace ChartroomAtSea
             json["track"] = Track.ConvertAll(p =>
             {
                 var item = Json(p);
+                if (p.Name.Length > 0) item["name"] = p.Name;
                 item["day"] = p.Day ?? ""; item["time"] = p.Time ?? "";
                 if (p.T.HasValue) item["t"] = p.T.Value;
                 if (p.Utc.HasValue) item["utc"] = p.Utc.Value;
@@ -1183,8 +1248,8 @@ namespace ChartroomAtSea
                 if (!lat.HasValue || !lon.HasValue || string.IsNullOrEmpty(id) || !ids.Add(id)) continue;
                 var pt = new ChartTrackPoint
                 {
-                    Id = id, Lat = Clamp(lat.Value, -90, 90), Lon = Clamp(lon.Value, -360, 360),
-                    Locked = f.Bool("locked") ?? true,
+                    Id = id, Name = Text(f, "name", 100), Lat = Clamp(lat.Value, -90, 90), Lon = Clamp(lon.Value, -360, 360),
+                    Locked = f.Bool("locked") ?? false,
                     Day = Text(f, "day", 30), Time = Text(f, "time", 30),
                     T = f.Num("t"), Utc = f.Num("utc"),
                     WindDeg = f.Num("windDeg"), Wind = Text(f, "wind", 20),
@@ -1193,7 +1258,7 @@ namespace ChartroomAtSea
                     Event = Text(f, "event", 30), Source = Text(f, "source", 30), MarkId = Text(f, "markId", 40),
                     NewSession = f.Bool("newSession") ?? false, NewGame = f.Bool("newGame") ?? false,
                     JoinPrevious = f.Bool("joinPrevious") ?? false,
-                    Extra = Rest(f, "id", "lat", "lon", "locked", "day", "time", "t", "utc", "windDeg", "wind", "windKnots", "windSpeed", "boat", "course", "knots", "hull", "event", "source", "markId", "newSession", "newGame", "joinPrevious")
+                    Extra = Rest(f, "id", "name", "lat", "lon", "locked", "day", "time", "t", "utc", "windDeg", "wind", "windKnots", "windSpeed", "boat", "course", "knots", "hull", "event", "source", "markId", "newSession", "newGame", "joinPrevious")
                 };
                 if (string.IsNullOrEmpty(pt.Source)) pt.Source = "voyage";
                 Track.Add(pt);

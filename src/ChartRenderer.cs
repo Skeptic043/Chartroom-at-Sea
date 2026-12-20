@@ -144,8 +144,13 @@ namespace ChartroomAtSea
             // Desktop's drawing order: areas and searches under winds and routes, places and notes on top.
             foreach (var feature in chart.Features)
                 if (feature.IsArea && chart.Shown(feature)) DrawArea(fills, chart, map, feature, chart.IsSelected(feature.Id));
+            var overlaps = chart.SearchLayout();
             foreach (var search in chart.Searches)
-                if (chart.Shown(search)) DrawSearch(fills, chart, map, search, chart.IsSelected(search.Id));
+                if (chart.Shown(search))
+                {
+                    overlaps.TryGetValue(search, out var group);
+                    DrawSearch(fills, chart, map, search, chart.IsSelected(search.Id), group);
+                }
             foreach (var wind in chart.Winds)
                 if (chart.Shown(wind)) DrawWind(fills, chart, map, wind, chart.IsSelected(wind.Id));
             DrawSavedRoutes(fills, chart, map);
@@ -289,7 +294,7 @@ namespace ChartroomAtSea
             switch (e.Kind)
             {
                 case SheetElement.Kinds.Swatch:
-                    mesh.Rect(r, ArtColor(e.Text, 100));
+                    mesh.Rect(r, e.WindSeason >= 0 ? SeasonalWind[e.WindSeason] : ArtColor(e.Text, 100));
                     break;
                 case SheetElement.Kinds.Preview:
                     float pictureWidth = Mathf.Min(r.W, r.H * e.Preview.Width / e.Preview.Height);
@@ -396,7 +401,10 @@ namespace ChartroomAtSea
                 Text(shown, r.X + pad, r.CenterY, e.Size, e.Ink, TextAnchor.MiddleLeft, overlay);
                 return;
             }
-            var lines = SheetLayout.Wrap(e.Text + (e.On ? "|" : ""), width, e.Size);
+            string display = e.Text;
+            if (e.Action == "field:positions" && display.Length > 2000)
+                display = e.On ? "..." + display.Substring(display.Length - 2000) : display.Substring(0, 2000) + "...";
+            var lines = SheetLayout.Wrap(display + (e.On ? "|" : ""), width, e.Size);
             float lineHeight = e.Size * 1.25f;
             int fit = Mathf.Max(1, (int)((r.H - pad) / lineHeight));
             int first = e.On ? Mathf.Max(0, lines.Count - fit) : 0; // typing keeps the last lines in view
@@ -839,44 +847,71 @@ namespace ChartroomAtSea
         /// Desktop's drawSearchWedge: the wedge where the place may be, the dashed line from where it was given, and
         /// the island and boats looked for at its centre, with its label above them.
         /// </summary>
-        private static void DrawSearch(MeshBuilder fills, ChartData chart, SheetRect map, ChartSearch search, bool selected)
+        private static void DrawSearch(MeshBuilder fills, ChartData chart, SheetRect map, ChartSearch search, bool selected, SearchOverlap group = null)
         {
-            ChartGeometry.SearchExtent(search, out _, out double far, out var centre, out _);
-            var outline = new List<Vector2>();
-            foreach (var point in ChartGeometry.SearchOutline(search))
+            var centre = ChartGeometry.SearchCentre(search);
+            if (group != null && group.Lead == search)
             {
-                var at = At(chart, map, point.Lon, point.Lat);
-                // A search with no distance margin closes on its origin; one corner there, not many.
-                if (outline.Count == 0 || (at - outline[outline.Count - 1]).sqrMagnitude > 0.01f) outline.Add(at);
+                Vector2 Project(GeoPoint p) => At(chart, map, p.Lon, p.Lat);
+                foreach (var strip in group.Strips)
+                {
+                    var a = Project(strip[0]);
+                    var b = Project(strip[1]);
+                    var c = Project(strip[2]);
+                    var d = Project(strip[3]);
+                    fills.Quad(a, d, c, b, Fade(Color(Ink.Accent), 0.25f));
+                    fills.Line(a, b, 1.4f * S, Color(Ink.Accent));
+                    fills.Line(c, d, 1.4f * S, Color(Ink.Accent));
+                }
             }
-            if (outline.Count > 2 && (outline[0] - outline[outline.Count - 1]).sqrMagnitude <= 0.01f) outline.RemoveAt(outline.Count - 1);
-            if (outline.Count >= 3)
+            if (chart.ShowBoundary(search, group))
             {
-                var flat = new float[outline.Count * 2];
-                for (int i = 0; i < outline.Count; i++) { flat[2 * i] = outline[i].x; flat[2 * i + 1] = outline[i].y; }
-                fills.Flat(flat, Triangulator.Triangulate(flat), Color(Ink.Wash));
-                fills.Round(outline, true, (selected ? 2f : 1.4f) * S, Color(selected ? Ink.Accent : Ink.Muted));
+                var outline = new List<Vector2>();
+                foreach (var point in ChartGeometry.SearchOutline(search))
+                {
+                    var at = At(chart, map, point.Lon, point.Lat);
+                    // A search with no distance margin closes on its origin; one corner there, not many.
+                    if (outline.Count == 0 || (at - outline[outline.Count - 1]).sqrMagnitude > 0.01f) outline.Add(at);
+                }
+                if (outline.Count > 2 && (outline[0] - outline[outline.Count - 1]).sqrMagnitude <= 0.01f) outline.RemoveAt(outline.Count - 1);
+                if (outline.Count >= 3)
+                {
+                    var flat = new float[outline.Count * 2];
+                    for (int i = 0; i < outline.Count; i++) { flat[2 * i] = outline[i].x; flat[2 * i + 1] = outline[i].y; }
+                    if (group == null) fills.Flat(flat, Triangulator.Triangulate(flat), Color(Ink.Wash));
+                    fills.Round(outline, true, (selected ? 2f : 1.4f) * S, Color(selected ? Ink.Accent : Ink.Muted));
+                }
             }
             var origin = At(chart, map, search.Lon, search.Lat);
             if (chart.Layer("searchLines"))
             {
-                var end = ChartGeometry.Destination(search.At, search.Bearing, far);
+                var end = chart.SearchLineEnd(search, group);
                 fills.Dashed(new[] { origin, At(chart, map, end.Lon, end.Lat) }, false, 4 * S, 6 * S, 1 * S, Color(Ink.Muted), View(map));
                 fills.Circle(origin, (float)chart.DotRadius, Color(Ink.Text));
                 if (selected) Halo(fills, map, origin);
             }
             var middle = At(chart, map, centre.Lon, centre.Lat);
-            var island = chart.SearchIsland(search, out double scale, out double half);
-            float islandHalf = (float)half;
-            if (island != null) DrawIsland(fills, chart, map, island, centre.Lon, centre.Lat, (float)scale, 0.62f);
+            bool lead = group == null || group.Lead == search;
+            var icon = group?.Centre ?? centre;
+            float islandHalf = 0;
+            if (lead)
+            {
+                var source = group?.Members.Find(s => chart.SearchIsland(s, out _) != null) ?? search;
+                var island = chart.SearchIsland(source, out double scale, out double half);
+                islandHalf = (float)half;
+                if (island != null) DrawIsland(fills, chart, map, island, icon.Lon, icon.Lat, (float)scale, 0.62f);
+            }
             float labelOffset = Mathf.Max(14 * S, islandHalf + 11 * S);
+            // A boat belongs to its own clue, even when the island and name are shared.
             if (chart.Layer("boats"))
-                foreach (var boat in BoatCatalog.Row(search.BoatIds, middle.x, middle.y, islandHalf, chart.Zoom))
+                foreach (var boat in BoatCatalog.Row(search.BoatIds, middle.x, middle.y, group == null ? islandHalf : 0, chart.Zoom))
                 {
                     BoatCatalog.MarkerSize(boat.Key, out float markerWidth, out _);
                     DrawBoat(fills, boat.Key, boat.Value, false, 2.1f * Mathf.Clamp(boat.Value.W / (markerWidth * BoatCatalog.SheetPerScreen), 1, 3), false);
-                    labelOffset = Mathf.Max(labelOffset, boat.Value.Top - middle.y + 8 * S);
+                    if (group == null) labelOffset = Mathf.Max(labelOffset, boat.Value.Top - middle.y + 8 * S);
                 }
+            if (!lead) return;
+            middle = At(chart, map, icon.Lon, icon.Lat);
             if (chart.Layer("labels"))
             {
                 string label = search.Label.Length > 0 ? search.Label
@@ -1049,6 +1084,17 @@ namespace ChartroomAtSea
             fills.Quad(end, leftWing, notch, rightWing, ink);
         }
 
+        private static bool WindInk(ChartData chart, double? hours, int year, out Color ink)
+        {
+            ink = TrackWindColor;
+            int season = ChartData.WindSeason(hours, year, out float blend);
+            if (season < 0) return true;
+            if (!chart.Layer("wind" + ChartData.Seasons[season])) return false;
+            int neighbour = (season + (blend < 0 ? 3 : 1)) % 4;
+            ink = Fade(UnityEngine.Color.Lerp(SeasonalWind[season], SeasonalWind[neighbour], Mathf.Abs(blend)), 0.95f);
+            return true;
+        }
+
         private static void DrawTrack(MeshBuilder fills, ChartData chart, SheetRect map)
         {
             if (!chart.Layer("track") || chart.Track.Count == 0) return;
@@ -1057,7 +1103,7 @@ namespace ChartroomAtSea
 
             var lineInk = Fade(TrackDayColor, 0.95f);
             var nightInk = TrackNightColor;
-            var windInk = TrackWindColor;
+            int year = ChartWinds.SettingsFor(chart).YearLength;
 
             var segments = ChartVoyage.TrackSegments(visible);
             if (chart.Layer("trackLines"))
@@ -1082,10 +1128,15 @@ namespace ChartroomAtSea
 
                 if (chart.Layer("trackWinds") && tp.WindDeg.HasValue && (!lastWind.HasValue || Vector2.Distance(lastWind.Value, pt) >= windSpacing))
                 {
-                    lastWind = pt;
-                    DrawTrackWindArrow(fills, pt, tp.WindDeg.Value, windInk);
+                    if (WindInk(chart, tp.T, year, out var windInk))
+                    {
+                        lastWind = pt;
+                        DrawTrackWindArrow(fills, pt, tp.WindDeg.Value, windInk);
+                    }
                 }
 
+                if (chart.Layer("labels") && !string.IsNullOrEmpty(tp.Name))
+                    LabelWithHalo(tp.Name, pt.x, pt.y + 12 * S, Ink.Text, TextAnchor.LowerCenter, selected);
                 if (tp.JoinPrevious)
                     fills.Ring(pt, 5.5f * S, 1.4f * S, lineInk);
 
@@ -1125,6 +1176,14 @@ namespace ChartroomAtSea
         private static void DrawNavigatorFixes(MeshBuilder fills, ChartData chart, SheetRect map)
         {
             if (!chart.Layer("track") || !chart.Layer("navigatorFixes") || chart.NavigatorFixes.Count == 0) return;
+            if (chart.FixOverlap(out var low, out var high))
+            {
+                var a = At(chart, map, low.Lon, low.Lat);
+                var b = At(chart, map, high.Lon, high.Lat);
+                var box = new SheetRect(a.x, a.y, b.x - a.x, b.y - a.y);
+                fills.Rect(box, Fade(Color(Ink.Accent), 0.28f));
+                fills.Frame(box, S * 2, Color(Ink.Accent));
+            }
             var baseInk = Fade(NavigatorFixColor, 0.95f);
             foreach (var fix in chart.NavigatorFixes)
             {
@@ -1175,6 +1234,10 @@ namespace ChartroomAtSea
                     if (anchored) fills.Line(new Vector2(pt.x, y0), new Vector2(pt.x, y1), 2.2f * S, ink);
                     else fills.Dashed(new[] { new Vector2(pt.x, y0), new Vector2(pt.x, y1) }, false, 2.0f * S, 6f * S, 4f * S, ink, View(map));
                 }
+
+                if (fix.WindFrom.HasValue && chart.Layer("trackWinds") && map.Contains(pt.x, pt.y) &&
+                    WindInk(chart, fix.T, ChartWinds.SettingsFor(chart).YearLength, out var wind))
+                    DrawTrackWindArrow(fills, pt, fix.WindFrom.Value, wind);
 
                 if (fix.ShowLabel && chart.Layer("labels") && map.Contains(pt.x, pt.y))
                 {
@@ -1505,6 +1568,11 @@ namespace ChartroomAtSea
         public static Color BoatColor = DefaultBoat;
         public static Color TrackDayColor = DefaultTrackDay;
         public static Color TrackNightColor = DefaultTrackNight;
+        public static readonly Color[] SeasonalWind =
+        {
+            new Color32(31, 99, 168, 255), new Color32(0, 134, 106, 255),
+            new Color32(176, 120, 0, 255), new Color32(192, 70, 26, 255)
+        };
         public static Color TrackWindColor = DefaultTrackWind;
         public static Color NavigatorFixColor = DefaultNavigatorFix;
 

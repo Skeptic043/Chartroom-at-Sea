@@ -13,7 +13,7 @@ namespace ChartroomAtSea
     {
         public const string Guid = "com.skeptic043.sailwind.chartroomatsea";
         public const string Name = "Chartroom at Sea";
-        public const string Version = "0.8.4";
+        public const string Version = "0.8.7";
 
         internal static ManualLogSource Log;
         internal static Plugin Instance;
@@ -126,6 +126,10 @@ namespace ChartroomAtSea
                 "Shows the open chart prompt and highlight on a chart locked with a hammer.");
             FavouriteBrushes = Config.Bind("Tools", "Favourite brushes", "",
                 "Brushes pinned in Draw. Use the favourite buttons on the chart to change this list.");
+            var recent = Config.Bind("Tools", "Navigator fixes per tool", 0,
+                new ConfigDescription("Show only the latest readings from each instrument. Zero shows all readings.", new AcceptableValueRange<int>(0, 50)));
+            ChartData.RecentFixLimit = recent.Value;
+            recent.SettingChanged += (_, __) => { ChartData.RecentFixLimit = recent.Value; RedrawAllParchments(); };
             SearchPoints = Config.Bind("Tools", "Compass points", 16,
                 new ConfigDescription("Number of compass points Search area snaps to.", new AcceptableValueList<int>(8, 16, 32)));
             PictureFolders = Config.Bind("Artwork", "Picture folders", "",
@@ -167,8 +171,16 @@ namespace ChartroomAtSea
             BoatColor = BindColor("Chart", "Boat color", ChartRenderer.DefaultBoat, "Color of boat markers.", c => ChartRenderer.BoatColor = c, order: 44);
             TrackDayColor = BindColor("Chart", "Track day color", ChartRenderer.DefaultTrackDay, "Color of Voyage Recorder track lines, day dots, and latest position.", c => ChartRenderer.TrackDayColor = c, order: 43);
             TrackNightColor = BindColor("Chart", "Track night color", ChartRenderer.DefaultTrackNight, "Color of Voyage Recorder night position rings.", c => ChartRenderer.TrackNightColor = c, order: 42);
-            TrackWindColor = BindColor("Chart", "Track wind color", ChartRenderer.DefaultTrackWind, "Color of Voyage Recorder wind arrows.", c => ChartRenderer.TrackWindColor = c, order: 41);
-            NavigatorFixColor = BindColor("Chart", "Navigator fix color", ChartRenderer.DefaultNavigatorFix, "Color of Voyage Recorder navigator fixes.", c => ChartRenderer.NavigatorFixColor = c, order: 40);
+            TrackWindColor = BindColor("Chart", "Track wind color", ChartRenderer.DefaultTrackWind, "Color of wind arrows without a recorded game time.", c => ChartRenderer.TrackWindColor = c, order: 41);
+            for (int i = 0; i < ChartData.Seasons.Length; i++)
+            {
+                int index = i;
+                string season = ChartData.Seasons[index];
+                BindColor("Chart", season + " track wind color", ChartRenderer.SeasonalWind[index],
+                    "Color of recorded wind arrows in the middle of " + season.ToLowerInvariant() + ". Colors blend between seasons.",
+                    c => ChartRenderer.SeasonalWind[index] = c, order: 40 - index);
+            }
+            NavigatorFixColor = BindColor("Chart", "Navigator fix color", ChartRenderer.DefaultNavigatorFix, "Color of Voyage Recorder navigator fixes.", c => ChartRenderer.NavigatorFixColor = c, order: 36);
             GameWorld.Install();
             ChartShops.Install();
             VoyageFollower.Install(gameObject);

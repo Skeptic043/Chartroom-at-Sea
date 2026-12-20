@@ -18,6 +18,8 @@
     <Compile Include="..\src\Brush.cs" Link="Shared\Brush.cs" />
     <Compile Include="..\src\OilPaint.cs" Link="Shared\OilPaint.cs" />
     <Compile Include="..\src\ChartData.cs" Link="Shared\ChartData.cs" />
+    <Compile Include="..\src\Navigation.cs" Link="Shared\Navigation.cs" />
+    <Compile Include="..\src\VoyageTransfer.cs" Link="Shared\VoyageTransfer.cs" />
     <Compile Include="..\src\PrintedMap.cs" Link="Shared\PrintedMap.cs" />
     <Compile Include="..\src\ChartStore.cs" Link="Shared\ChartStore.cs" />
     <Compile Include="..\src\ChartSync.cs" Link="Shared\ChartSync.cs" />

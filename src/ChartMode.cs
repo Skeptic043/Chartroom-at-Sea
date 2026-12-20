@@ -101,7 +101,8 @@ namespace ChartroomAtSea
             else if (Ui.BoatsOpen) Ui.BoatsOpen = false;
             else if (Ui.CompareOpen) Ui.CompareOpen = false;
             else if (Ui.FollowConfirmOpen) Ui.FollowConfirmOpen = false;
-            else if (Ui.MarkingTrack) Ui.MarkingTrack = false;
+            else if (Ui.Resolving != null) Ui.Resolving = null;
+            else if (Ui.MarkingTrack) Ui.MarkingTrack = Ui.PlottingFixes = false;
             else if (Ui.OpenNote != null) Ui.OpenNote = null;
             else if (Ui.Tool != "select") instance.SetTool("select");
             else { Close(); return true; }
@@ -248,6 +249,10 @@ namespace ChartroomAtSea
             float tan = Mathf.Tan(FieldOfView * Mathf.Deg2Rad / 2f);
             float aspect = Mathf.Max(0.1f, (float)Screen.width / Mathf.Max(1, Screen.height));
             float distance = Mathf.Max(halfHeight / tan, halfWidth / (tan * aspect)) * 1.04f;
+            // Use the projected paper height, since a narrow window can shrink it too.
+            float pixels = Screen.height * halfHeight / Mathf.Max(0.0001f, distance * tan);
+            int limit = Mathf.Clamp(Mathf.FloorToInt(pixels / 60f), 9, 26);
+            if (Ui.MenuRowLimit != limit) { Ui.MenuRowLimit = limit; dirty = true; }
             // The quad faces its -Z side, so the camera sits on that side looking along +Z.
             cam.transform.position = surface.position - surface.forward * distance;
             cam.transform.rotation = Quaternion.LookRotation(surface.forward, surface.up);
@@ -307,7 +312,7 @@ namespace ChartroomAtSea
             if (onSheet && Mathf.Abs(scroll) > 0.01f)
             {
                 int rows = scroll > 0 ? -2 : 2;
-                if (Ui.FileMode != null) Ui.FileScroll += rows;
+                if (Ui.ScrollOverlay(sheet.x, sheet.y, rows)) dirty = true;
                 else if (Ui.Placement != null) Ui.PlacementScale = ChartData.Clamp(Ui.PlacementScale * System.Math.Pow(1.2,scroll),0.001,1000);
                 else if (Ui.LibraryOpen && SheetLayout.LibraryList(chart).Contains(sheet.x, sheet.y)) Ui.LibraryScroll += rows;
                 else if (Ui.BoatsOpen && SheetLayout.BoatList(chart).Contains(sheet.x, sheet.y)) Ui.BoatScroll += rows;
@@ -366,6 +371,7 @@ namespace ChartroomAtSea
 
         /// <summary>Text boxes that take several lines, and how much each holds (desktop's limits: a note 20000, other notes 1000).</summary>
         private static int MultilineLimit(string field, ChartItem item) =>
+            field == "positions" ? 200000 :
             field == "note-text" ? (item is ChartNote ? 20000 : 1000) : field == "notes" ? 1000 : 0;
 
         /// <summary>Whether an item has the text field, so a box it lacks never records an empty undo step.</summary>
@@ -375,6 +381,7 @@ namespace ChartroomAtSea
             {
                 case ChartFeature _: return field == "name" || field == "note-title" || field == "notes" || field == "note-text" || field == "day" || field == "time";
                 case ChartRoutePoint _: return field == "name" || field == "notes" || field == "day" || field == "time";
+                case ChartTrackPoint _:
                 case ChartWind _: return field == "name" || field == "day" || field == "time";
                 case ChartNote _: return field == "name" || field == "note-title" || field == "note-text" || field == "day" || field == "time";
                 case ChartSavedRoute _: case ChartSearch _: case ChartDr _: return field == "name";
@@ -414,6 +421,12 @@ namespace ChartroomAtSea
                     string clip = GUIUtility.systemCopyBuffer;
                     if (!string.IsNullOrEmpty(clip))
                     {
+                        if (Ui.FocusedField == "positions" && clip.Length > limit - (Ui.FieldAllSelected ? 0 : Ui.FieldText.Length))
+                        {
+                            Ui.FileStatus = "Too much text. Use Import file for longer recordings.";
+                            dirty = true;
+                            return;
+                        }
                         if (Ui.FieldAllSelected) { Ui.FieldText = ""; Ui.FieldAllSelected = false; }
                         clip = clip.Replace("\r\n", "\n").Replace('\r', '\n');
                         var sb = new System.Text.StringBuilder(Ui.FieldText);
@@ -465,6 +478,8 @@ namespace ChartroomAtSea
         /// <summary>Changes tool, dropping anything the last tool had under way.</summary>
         private void SetTool(string tool)
         {
+            Ui.Resolving = null;
+            Ui.MarkingTrack = Ui.PlottingFixes = false;
             Ui.Placement = null;
             Ui.Tool = tool;
             Ui.Draft = Ui.Pending = null;
@@ -508,6 +523,10 @@ namespace ChartroomAtSea
             if (field.StartsWith("art-")) return ArtValue(field, Ui.Tool == "draw" ? Ui.Pen : item as ChartArt);
             switch (field)
             {
+                case "positions": return Ui.PasteText;
+                case "export-first": return Ui.ExportFirst;
+                case "export-last": return Ui.ExportLast;
+                case "route-tolerance": return Ui.RouteTolerance;
                 case "file-name": return Ui.FileName;
                 case "drawing-name": return (item as ChartArt)?.Name;
                 case "search": return Ui.LibrarySearch;
@@ -548,6 +567,15 @@ namespace ChartroomAtSea
                         case "tolerance": return SheetLayout.FormatNumber(s.TolerancePct);
                     }
                     break;
+                case ChartTrackPoint p:
+                    switch (field)
+                    {
+                        case "name": return p.Name;
+                        case "day": return p.Day;
+                        case "time": return p.Time;
+                        case "track-wind": return SheetLayout.TrackWindFrom(p);
+                    }
+                    break;
                 case ChartWind w:
                     switch (field) { case "name": return w.Label; case "bearing": return ChartGeometry.FormatDirection(w.Bearing); case "day": return w.Day; case "time": return w.Time; }
                     break;
@@ -571,6 +599,10 @@ namespace ChartroomAtSea
             if (chart != null) chart.MarkSyncedDirty();
             if (chart == null) return;
             string trimmed = text.Trim();
+            if (field == "positions") { Ui.PasteText = text; return; }
+            if (field == "export-first") { Ui.ExportFirst = trimmed; return; }
+            if (field == "export-last") { Ui.ExportLast = trimmed; return; }
+            if (field == "route-tolerance") { Ui.RouteTolerance = trimmed; return; }
             if (field == "file-name") { Ui.FileName = trimmed; return; }
             if (field == "drawing-name" && chart.Item(fieldItemId) is ChartArt part && part.GroupId != null)
             {
@@ -613,9 +645,18 @@ namespace ChartroomAtSea
                 case "lon":
                     if (!SheetLayout.TryParseDegrees(text, field == "lat" ? 90 : 180, out double degrees)) return;
                     chart.Record();
+                    if (item is ChartTrackPoint movedTrack) movedTrack.RememberReading(movedTrack);
                     if (field == "lat") item.Lat = degrees; else item.Lon = degrees;
                     if (item is ChartSearch moved) moved.AnchorKind = moved.AnchorId = null;
                     chart.FollowAnchors();
+                    return;
+                case "track-wind":
+                    if (!(item is ChartTrackPoint track)) return;
+                    double from = 0;
+                    if (trimmed.Length > 0 && !ChartGeometry.TryParseBearing(trimmed, out from)) return;
+                    chart.Record();
+                    track.WindDeg = trimmed.Length == 0 ? (double?)null : ChartVoyage.NormalizeDeg(from + 180);
+                    track.Wind = track.WindDeg.HasValue ? ChartVoyage.CompassPoint(track.WindDeg.Value) : "";
                     return;
                 case "range":
                     if (item is ChartFeature area && ChartGeometry.TryParseNumber(trimmed, 0.1, ChartGeometry.MaxRangeNm, out double range)) { chart.Record(); area.RangeNm = range; }
@@ -641,10 +682,22 @@ namespace ChartroomAtSea
             switch (item)
             {
                 case ChartFeature f:
-                    if (field == "name" || field == "note-title") f.Name = value;
+                    if (field == "name" || field == "note-title")
+                    {
+                        if (f.Name != value) { f.Name = value; chart.AnswerAreas(f); }
+                    }
                     else if (field == "notes" || field == "note-text") f.Notes = value.Length > 1000 ? value.Substring(0, 1000) : value;
                     else if (field == "day") f.Day = value;
                     else if (field == "time") f.Time = value;
+                    break;
+                case ChartTrackPoint pt:
+                    if (field == "name") pt.Name = value;
+                    else
+                    {
+                        pt.RememberReading(pt);
+                        if (field == "day") pt.Day = value; else pt.Time = value;
+                        pt.T = ChartGeometry.ParseDayTime(pt.Day, pt.Time);
+                    }
                     break;
                 case ChartRoutePoint p:
                     if (field == "name") p.Name = value; else if (field == "notes") p.Notes = value; else if (field == "day") p.Day = value; else if (field == "time") p.Time = value;
@@ -740,11 +793,23 @@ namespace ChartroomAtSea
             // Any measure click finishes a measurement; middle-click panning in between keeps it, so its far end
             // can be off the map when it starts. Another tool drops it.
             if (Ui.Measuring && tool != "measure" && tool != "pan") Ui.Measuring = false;
+            if (button == 0 && Ui.Resolving != null)
+            {
+                if (chart.PrimaryItem?.Id == Ui.Resolving)
+                {
+                    chart.ToWorld(map, at.x, at.y, out double targetLon, out double targetLat);
+                    chart.Resolve(chart.PrimaryItem, new GeoPoint(targetLat, targetLon));
+                }
+                Ui.Resolving = null;
+                pressButton = -1;
+                return;
+            }
             if (button == 0 && Ui.MarkingTrack)
             {
-                var markAt = chart.Snap(map, at.x, at.y, Ctrl, out _, out _);
-                chart.AddManualTrackPoint(markAt.Lon, markAt.Lat);
-                Ui.MarkingTrack = false;
+                var markAt = chart.Snap(map, at.x, at.y, Ui.PlottingFixes || Ctrl, out _, out _);
+                if (Ui.PlottingFixes) chart.PlotFixes(markAt);
+                else chart.AddManualTrackPoint(markAt.Lon, markAt.Lat);
+                Ui.MarkingTrack = Ui.PlottingFixes = false;
                 pressButton = -1;
                 return;
             }
@@ -1133,8 +1198,14 @@ namespace ChartroomAtSea
             var target = SheetLayout.LibraryTarget(chart);
             switch (verb)
             {
+                case "resolve":
+                    bool cancel = Ui.Resolving != null;
+                    SetTool("select");
+                    if (!cancel) Ui.Resolving = item?.Id;
+                    break;
                 case "group": chart.GroupDrawing(false); break;
                 case "ungroup": chart.GroupDrawing(true); break;
+                case "transfer":
                 case "files": case "file-pick": case "file-refresh": case "file-accept": case "file-close": case "file-toggle":
                     FileAction(chart,verb,arg);
                     break;
@@ -1215,6 +1286,7 @@ namespace ChartroomAtSea
                     if (feature == null || feature.Locked || feature.IsArea == (arg == "area")) return;
                     chart.Record();
                     feature.RangeNm = arg == "area" ? 10 : 0;
+                    chart.AnswerAreas(feature);
                     break;
                 case "set-size":
                     Ui.OpenDropdown = null;
@@ -1292,8 +1364,23 @@ namespace ChartroomAtSea
                 case "voyage-follow-cancel":
                     Ui.FollowConfirmOpen = false;
                     return;
+                case "track-route":
+                    if (ChartGeometry.TryParseNumber(Ui.RouteTolerance, 0, ChartGeometry.MaxRangeNm, out double tolerance))
+                        chart.SaveTrackRoute(tolerance);
+                    break;
+                case "track-connect":
+                    var picked = chart.SelectedTrack();
+                    if (chart.CanConnect(picked)) { chart.Record(); picked[1].JoinPrevious = true; }
+                    break;
+                case "track-split":
+                    if (item is ChartTrackPoint join && join.JoinPrevious) { chart.Record(); join.JoinPrevious = false; }
+                    break;
+                case "plot-fixes":
                 case "voyage-mark":
-                    Ui.MarkingTrack = !Ui.MarkingTrack;
+                    bool stop = Ui.MarkingTrack;
+                    SetTool("select");
+                    Ui.MarkingTrack = !stop;
+                    Ui.PlottingFixes = !stop && verb == "plot-fixes";
                     Ui.OpenMenu = null;
                     return;
                 case "voyage-clear":
@@ -1433,7 +1520,11 @@ namespace ChartroomAtSea
                         // Use no outline also stops a location named after an island from showing it, as on desktop.
                         place.ShowIsland = island != null;
                         // A location still carrying its starting name takes the island's, as in desktop Chartroom.
-                        if (island != null && (place.Name == "New location" || place.Name == "")) place.Name = island.Name;
+                        if (island != null && (place.Name == "New location" || place.Name == ""))
+                        {
+                            place.Name = island.Name;
+                            chart.AnswerAreas(place);
+                        }
                     }
                     else if (target is ChartSearch search)
                     {

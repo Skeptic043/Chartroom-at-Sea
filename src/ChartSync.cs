@@ -242,6 +242,7 @@ namespace ChartroomAtSea
             var json = chart.ToJson();
             if (!ApplyOpsToJson(json, ops)) return false;
             var updated = ChartData.FromJson(json);
+            updated.PreserveReadings(chart.Track);
             chart.CopySyncedFrom(updated);
             chart.ApplyExternalOpsToHistory(ops);
             return true;

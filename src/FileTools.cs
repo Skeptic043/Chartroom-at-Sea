@@ -10,15 +10,90 @@ namespace ChartroomAtSea
         {
             Ui.FileMode = Ui.FileStatus = null;
             Ui.FileContent = null;
+            Ui.ImportPreview = null;
+            Ui.PasteText = "";
             Ui.FilePreview = null;
             Ui.FilePixels = null;
             Ui.Files = Array.Empty<string>();
+        }
+
+        private void VoyageAction(ChartData chart, string verb, string arg)
+        {
+            try
+            {
+                Ui.FileStatus = "";
+                if (verb == "transfer")
+                {
+                    CloseFiles();
+                    SetTool("select");
+                    Ui.OpenNote = null;
+                    Ui.FileScroll = 0;
+                    Ui.FileMode = arg == "paste" ? "Paste positions" : arg == "export" ? "Export voyage" : "Import track";
+                    if (arg == "export")
+                    {
+                        var points = chart.ExportableTrackPoints();
+                        Ui.FileName = "Voyage";
+                        Ui.ExportRange = points.Count + " timed positions from the latest game";
+                        int first = points.FindIndex(p => chart.IsSelected(p.Id));
+                        int last = points.FindLastIndex(p => chart.IsSelected(p.Id));
+                        Ui.ExportFirst = (first >= 0 && last > first ? first + 1 : 1).ToString();
+                        Ui.ExportLast = (last > first ? last + 1 : points.Count).ToString();
+                        return;
+                    }
+                }
+                if (verb == "file-accept")
+                {
+                    if (Ui.FileMode == "Export voyage")
+                    {
+                        string name = Ui.FileName.Trim().TrimEnd('.');
+                        if (name.Length == 0 || name.Length > 80 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                            throw new FormatException("Choose a valid voyage name.");
+                        if (!int.TryParse(Ui.ExportFirst, out int first) || !int.TryParse(Ui.ExportLast, out int last))
+                            throw new FormatException("Enter the first and last position numbers.");
+                        string json = VoyageTransfer.Export(chart, name, first, last, Plugin.Version);
+                        string path = Path.Combine(VoyageFollower.VoyagesFolder(), name + ".voyage.json");
+                        if (File.Exists(path)) throw new FormatException("File exists. Choose another name.");
+                        using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
+                        using (var writer = new StreamWriter(stream)) writer.Write(json);
+                        Ui.FileStatus = "Saved " + Path.GetFileName(path);
+                    }
+                    else if (Ui.ImportPreview != null)
+                    {
+                        int count = VoyageTransfer.Import(chart, Ui.ImportPreview);
+                        Ui.FileStatus = $"Added {count} new positions. Checked discoveries.";
+                        Ui.ImportPreview = null;
+                        Ui.PasteText = "";
+                    }
+                    else Ui.ImportPreview = VoyageTransfer.Read(Ui.PasteText);
+                }
+                else if (verb == "file-pick")
+                {
+                    if (!int.TryParse(arg, out int index) || index < 0 || index >= Ui.Files.Length) return;
+                    Ui.ImportPreview = VoyageTransfer.Read(File.ReadAllText(Ui.Files[index]));
+                }
+                else
+                {
+                    Ui.ImportPreview = null;
+                    if (Ui.FileMode != "Import track") return;
+                    var files = Array.FindAll(Directory.GetFiles(VoyageFollower.VoyagesFolder()), path =>
+                        path.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".txt", StringComparison.OrdinalIgnoreCase));
+                    Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+                    Ui.Files = files;
+                }
+            }
+            catch (FormatException error) { Ui.FileStatus = error.Message; }
+            catch (Exception) { Ui.FileStatus = "Could not read or write this voyage. Check the file and folder."; }
         }
 
         private void FileAction(ChartData chart, string verb, string arg)
         {
             if (verb == "file-close") { CloseFiles(); return; }
             if (verb == "file-toggle") { Ui.Editable = !Ui.Editable; return; }
+            if (verb == "transfer" || SheetLayout.IsVoyageDialog(Ui.FileMode))
+            {
+                VoyageAction(chart, verb, arg);
+                return;
+            }
             if (verb == "files")
             {
                 CloseFiles();

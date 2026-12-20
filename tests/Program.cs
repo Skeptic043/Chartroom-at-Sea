@@ -10,6 +10,47 @@ namespace ChartroomAtSea.Tests
 
         private static int Main()
         {
+            Run("wheel reaches both ends of small-screen menus", MenuWheel);
+            Run("comparison file list accepts the wheel", ComparisonWheel);
+            Run("parchment parity controls", () => {
+                var chart = new ChartData();
+                var ui = new ChartUiState { OpenMenu = "View" };
+                Check(SheetLayout.Build(chart, ui).Any(e => e.Action == "layer:searchRedundantAreas"), "missing redundant searches");
+            });
+            Run("manual search resolution control", () => {
+                var chart = new ChartData();
+                chart.AddSearch(new ChartSearch { Label = "Cove", DistanceNm = 100 });
+                Check(SheetLayout.Build(chart, new ChartUiState()).Any(e => e.Action == "resolve"), "missing resolve");
+            });
+            Run("voyage transfer controls", () => {
+                var menu = SheetLayout.Build(new ChartData(), new ChartUiState { OpenMenu = "Voyage" });
+                Check(menu.Any(e => e.Action == "transfer:paste"), "missing paste");
+            });
+            Run("track selection route control", () => {
+                var c = new ChartData();
+                c.AddManualTrackPoint(1, 1);
+                c.AddManualTrackPoint(2, 2);
+                c.Select(c.Track[0].Id, true);
+                Check(SheetLayout.Build(c, new ChartUiState()).Any(e => e.Action == "track-route"), "missing save route");
+            });
+            Run("navigator plot control", () => {
+                var c = new ChartData();
+                c.NavigatorFixes.Add(new ChartNavigatorFix { Id = "f", Tool = "quadrant" });
+                c.Select("f", false);
+                Check(SheetLayout.Build(c, new ChartUiState()).Any(e => e.Action == "plot-fixes"), "missing plot");
+            });
+
+            Run("same-name overlap, clicks and cache", SearchParity);
+            Run("manual resolution is one reversible edit", ResolveParity);
+            Run("plotted fixes survive reload and return on deletion", FixParity);
+            Run("track route, edits and replay", TrackParity);
+            Run("voyage file import, undo, live append and export", TransferParity);
+            Run("sync keeps the original recorded position for replay", TrackSyncReplay);
+            Run("voyage dialogs and seasonal switches are clickable", TransferLayout);
+            Run("live, reconnected and imported marks at the same position survive", SamePositionMarks);
+            Run("a repeated live tail cannot swallow an earlier new point", LiveTailOverlap);
+            Run("latest game boundary and imported discovery undo", ImportHistory);
+            Run("joint search intersection and missing common region", JointSearch);
             Run("File is first and drawing export requires strokes", () => {
                 var menu = SheetLayout.Build(new ChartData(), new ChartUiState { OpenMenu = "File" });
                 Check(menu.First(e => e.Action?.StartsWith("menu:") == true).Action == "menu:File", "File missing");
@@ -413,6 +454,252 @@ namespace ChartroomAtSea.Tests
                 Check(list.Any(e => e.Action=="file-pick:0" && e.Text=="A.PNG") && list.Any(e => e.Action=="file-refresh"),"picker actions");
             }
             finally { dir.Delete(true); }
+        }
+
+        private static void MenuWheel()
+        {
+            var c = new ChartData();
+            var ui = new ChartUiState { MenuRowLimit = 10, PaperSize = 1 };
+            foreach (string menu in new[] { "View", "Voyage" })
+            {
+                ui.OpenMenu = menu;
+                string last = menu == "View" ? "paper-size" : "voyage-compare";
+                var page = SheetLayout.Build(c, ui);
+                Check(!page.Any(e => e.Action == last), "long menu exceeds small screen");
+                var first = page.First(e => e.Overlay && e.Action != null);
+                Check(!ui.ScrollOverlay(0, 0, 2), "wheel outside menu captured");
+                Check(ui.ScrollOverlay(first.Rect.CenterX, first.Rect.CenterY, 100), "wheel ignored");
+                var tail = SheetLayout.Build(c, ui);
+                var end = tail.Single(e => e.Action == last).Rect;
+                Check(SheetLayout.Hit(tail, end.CenterX, end.CenterY)?.Action == last, "last row not clickable");
+                Check(!tail.Any(e => e.Action == first.Action), "first row still visible");
+                ui.ScrollOverlay(end.CenterX, end.CenterY, -100);
+                Check(SheetLayout.Build(c, ui).Any(e => e.Action == first.Action), "cannot return to first row");
+                ui.ScrollOverlay(first.Rect.CenterX, first.Rect.CenterY, 100);
+            }
+        }
+
+        private static void ComparisonWheel()
+        {
+            var c = new ChartData();
+            var ui = new ChartUiState { CompareOpen = true, VoyageFiles = Enumerable.Range(0, 50).Select(i => i + ".voyage.json").ToArray() };
+            var row = SheetLayout.Build(c, ui).Single(e => e.Action == "compare-add:0").Rect;
+            Check(ui.ScrollOverlay(row.CenterX, row.CenterY, 100), "comparison list ignored wheel");
+            Check(SheetLayout.Build(c, ui).Any(e => e.Action == "compare-add:49"), "last comparison file missing");
+        }
+
+        private static void JointSearch()
+        {
+            var c = new ChartData();
+            foreach (double lat in new[] { 0.0, 0.08, 0.16 })
+                c.AddSearch(new ChartSearch { Label = "Port", Bearing = 90, Lat = lat, DistanceNm = ChartData.MilesPerDegree, SpreadDeg = 6 });
+            Check(c.SearchLayout().Count == 3, "three-way region missed");
+            c.Searches[1].Lat = 0.16;
+            c.Searches[2].Lat = 0.32;
+            Check(c.SearchLayout().Count == 0, "pairwise chain falsely merged");
+            c.Searches[2].Label = "Other";
+            Check(c.SearchLayout().Count == 2, "renamed clue did not leave group");
+            var restored = ChartData.ReadPortable(c.Portable(false, "Sample"), false);
+            Check(restored.SearchLayout().Count == 2 && restored.Searches.Count == 3, "editable exchange lost clues");
+        }
+
+        private static void TrackSyncReplay()
+        {
+            var c = new ChartData();
+            VoyageTransfer.Import(c, VoyageTransfer.Read(Positions));
+            c.AddLocation(1, 1);
+            var last = c.Track.Last();
+            var ops = new List<object> { new Dictionary<string, object> {
+                ["op"] = "put", ["list"] = "track", ["chartId"] = "game:test:1",
+                ["item"] = new Dictionary<string, object> { ["id"] = last.Id, ["lat"] = 22.0, ["lon"] = 1.5,
+                    ["t"] = 57.0, ["name"] = "New", ["source"] = "voyage" } } };
+            Check(ChartSync.ApplyOps(c, ops), "desktop edit rejected");
+            Check(c.Undo() && c.Track.Last().Name == "New", "undo overwrote synced edit");
+            c = ChartData.FromJson(SimpleJson.ParseObject(SimpleJson.Stringify(c.ToJson())));
+            ChartVoyage.ApplyToChart(c, VoyageTransfer.Read(Positions), true);
+            Check(c.Track.Count == 3 && c.Track.Last().Lat == 22, "sync edit duplicated after save");
+            Check(VoyageTransfer.Import(c, VoyageTransfer.Read(Positions)) == 0, "import duplicated edited tail");
+        }
+
+        private static void TransferLayout()
+        {
+            var c = new ChartData();
+            c.Layers["trackKey"] = true;
+            void Click(ChartUiState ui, params string[] actions)
+            {
+                var elements = SheetLayout.Build(c, ui);
+                foreach (string action in actions)
+                {
+                    var r = elements.Single(e => e.Action == action).Rect;
+                    Check(r.X >= 0 && r.Y >= 0 && r.Right <= SheetLayout.Width && r.Top <= SheetLayout.Height &&
+                        SheetLayout.Hit(elements, r.CenterX, r.CenterY)?.Action == action, "unreachable " + action);
+                }
+            }
+            Click(new ChartUiState(), "layer:windWinter", "layer:windSpring", "layer:windSummer", "layer:windAutumn");
+            Click(new ChartUiState { FileMode = "Paste positions" }, "field:positions", "file-accept", "file-close");
+            Click(new ChartUiState { FileMode = "Import track", Files = new[] { "sample.jsonl" } }, "file-pick:0", "file-refresh");
+            Click(new ChartUiState { FileMode = "Import track", ImportPreview = VoyageTransfer.Read(Positions) }, "file-accept", "file-refresh");
+            Click(new ChartUiState { FileMode = "Export voyage", ExportRange = "3 points" }, "field:file-name", "field:export-first", "field:export-last", "file-accept");
+        }
+
+        private static void SamePositionMarks()
+        {
+            const string sample = "{\"type\":\"position\",\"day\":1,\"hour\":8,\"lat\":20,\"lon\":1,\"utc\":100}";
+            const string mark = "{\"type\":\"position\",\"day\":1,\"hour\":8,\"lat\":20,\"lon\":1,\"event\":\"mark\",\"id\":\"mark-1\",\"utc\":101}";
+            foreach (string path in new[] { "poll", "reconnect", "import" })
+            {
+                var c = new ChartData { FollowLive = true };
+                ChartVoyage.ApplyToChart(c, VoyageTransfer.Read(sample), false);
+                var batch = VoyageTransfer.Read(path == "poll" ? mark : sample + "\n" + mark);
+                if (path == "import") VoyageTransfer.Import(c, batch);
+                else ChartVoyage.ApplyToChart(c, batch, path == "reconnect");
+                Check(c.Track.Count == 2 && c.Track.Last().MarkId == "mark-1", path + " lost a mark");
+                ChartVoyage.ApplyToChart(c, VoyageTransfer.Read(sample + "\n" + mark), true);
+                Check(c.Track.Count == 2, path + " duplicated a mark on replay");
+            }
+        }
+
+        private static void LiveTailOverlap()
+        {
+            var c = new ChartData { FollowLive = true };
+            var existing = Positions.Split('\n').Last();
+            ChartVoyage.ApplyToChart(c, VoyageTransfer.Read(existing), false);
+            ChartVoyage.ApplyToChart(c, VoyageTransfer.Read(Positions), false);
+            Check(c.Track.Count == 3 && c.Track.Any(p => p.Lon == 1) && c.Track.Any(p => p.Lon == 1.1), "lost new positions before a matching tail");
+            ChartVoyage.ApplyToChart(c, VoyageTransfer.Read(Positions), true);
+            Check(c.Track.Count == 3, "reconnecting repeated the imported tail");
+        }
+
+        private static void ImportHistory()
+        {
+            var c = new ChartData();
+            string Log(string game) => "{\"type\":\"session\",\"game\":\"" + game + "\"}\n" + Positions;
+            VoyageTransfer.Import(c, VoyageTransfer.Read(Log("first")));
+            VoyageTransfer.Import(c, VoyageTransfer.Read(Log("next")));
+            Check(c.Track.Count == 6 && c.ExportableTrackPoints().Count == 3, "new game joined to old game");
+            Check(c.Undo() && c.Recording.Str("game") == "first" && c.Track.Count == 3, "undo mixed recording details");
+            c.FollowLive = true;
+            ChartVoyage.ApplyToChart(c, VoyageTransfer.Read(Positions), false);
+            Check(c.Track.Count == 3, "live poll repeated imported data");
+            try { VoyageTransfer.Import(c, VoyageTransfer.Read(Log("next"))); throw new Exception("mixed live games"); }
+            catch (FormatException) { }
+            Check(c.Track.Count == 3, "rejected import changed track");
+            var found = VoyageTransfer.Read(Positions);
+            found.Visits.Add(new ChartVisit { Port = "Port", T = 55 });
+            found.Fixes.Add(new ChartNavigatorFix { Id = "fix", FixLat = 2 });
+            VoyageTransfer.Import(c, found);
+            Check(c.Visits.Count == 1 && c.NavigatorFixes.Count == 1, "missing imported data");
+            Check(c.Undo() && c.Visits.Count == 0 && c.NavigatorFixes.Count == 0, "undo left imported data");
+        }
+
+        private static void SearchParity()
+        {
+            var c = new ChartData { Zoom = 180, ViewLat = 20, ViewLon = 0.7 };
+            ChartSearch Add(double lat, string label) => c.AddSearch(new ChartSearch { Lat = lat, Label = label,
+                Bearing = 90, DistanceNm = 100, SpreadDeg = 33, TolerancePct = 30 });
+            var a = Add(19.78, "Dead Cove");
+            var b = Add(20.22, "dead COVE");
+            Add(20, "Other");
+            Add(20, "");
+            c.Select(null, false);
+            var groups = c.SearchLayout();
+            Check(groups.Count == 2 && groups[a] == groups[b] && groups[a].Contains(groups[a].Centre), "shared centre");
+            c.Zoom *= 2;
+            Check(ReferenceEquals(groups, c.SearchLayout()), "zoom invalidated overlap");
+            var map = SheetLayout.Map(c);
+            var outer = ChartGeometry.Destination(b.At, 65, 100);
+            c.ToSheet(map, outer.Lon, outer.Lat, out double x, out double y);
+            Check(!c.Hits(map, x, y).Contains(b.Id), "hidden wing clickable");
+            c.Layers["searchRedundantAreas"] = true;
+            Check(c.Hits(map, x, y).Contains(b.Id), "revealed wing unclickable");
+            Check(ChartData.FromJson(c.ToJson()).Layer("searchRedundantAreas"), "lost toggle");
+            c.Layers["searchRedundantAreas"] = false;
+            c.Select(b.Id, false);
+            Check(c.Hits(map, x, y).Contains(b.Id), "selected wing unclickable");
+            b.Lat = 25;
+            Check(c.SearchLayout().Count == 0, "stale group");
+            a.Label = b.Label = "";
+            Check(c.SearchLayout().Count == 0, "empty labels grouped");
+        }
+
+        private static void ResolveParity()
+        {
+            var c = new ChartData();
+            c.AddSearch(new ChartSearch { Label = "Cove", DistanceNm = 70 });
+            var b = c.AddSearch(new ChartSearch { Label = "COVE", DistanceNm = 80, BoatIds = new[] { "dhow" } });
+            c.Resolve(b, new GeoPoint(12, 13));
+            Check(c.Searches.Count == 0 && c.Features.Single().BoatIds[0] == "dhow", "resolve");
+            Check(c.Undo() && c.Searches.Count == 2 && !c.Features.Any() && c.Redo(), "resolution history");
+            c.Undo();
+            var area = c.AddFeature(new ChartFeature { Name = "Cove", RangeNm = 3, Notes = "keep" }, 1, 1);
+            c.Resolve(area, new GeoPoint(3, 4));
+            Check(!area.IsArea && area.Lon == 4 && area.Notes == "keep" && c.Searches.Count == 0, "rough area");
+            Check(c.Undo() && c.Features.Single().IsArea && c.Searches.Count == 2, "rough undo");
+        }
+
+        private static void FixParity()
+        {
+            var c = new ChartData();
+            var a = new ChartNavigatorFix { Id = "a", FixLat = 20, T = 1, Error = 0.2 };
+            var b = new ChartNavigatorFix { Id = "b", FixLon = 3, T = 2, Error = 0.1 };
+            c.NavigatorFixes.AddRange(new[] { a, b });
+            c.Select(a.Id, false);
+            c.Select(b.Id, true);
+            Check(c.FixOverlap(out var lo, out var hi) && lo.Lat < 20 && hi.Lon > 3, "intersection");
+            b.FixLat = 25;
+            Check(!c.FixOverlap(out _, out _), "disjoint fixes");
+            b.FixLat = null;
+            ChartData.RecentFixLimit = 1;
+            try { Check(!c.Shown(a) && c.Shown(b), "per tool limit"); }
+            finally { ChartData.RecentFixLimit = 0; }
+            c.PlotFixes(new GeoPoint(20, 3));
+            c = ChartData.FromJson(SimpleJson.ParseObject(SimpleJson.Stringify(c.ToJson())));
+            Check(c.Track.Single().Source == "plotted" && c.NavigatorFixes.All(f => f.Hidden), "fix plot identity");
+            c.Select(c.Track.Single().Id, false);
+            c.DeleteSelected();
+            Check(!c.Track.Any() && c.NavigatorFixes.All(f => !f.Hidden), "fixes did not return");
+            Check(c.Undo() && c.NavigatorFixes.All(f => f.Hidden), "delete undo");
+        }
+
+        private const string Positions = "{\"type\":\"position\",\"lat\":20,\"lon\":1,\"day\":2,\"hour\":5,\"windFrom\":90,\"utc\":50}\n" +
+            "{\"type\":\"position\",\"lat\":20,\"lon\":1.1,\"day\":2,\"hour\":6}\n" +
+            "{\"type\":\"position\",\"lat\":20,\"lon\":1.2,\"day\":2,\"hour\":7}";
+
+        private static void TrackParity()
+        {
+            var c = new ChartData();
+            VoyageTransfer.Import(c, VoyageTransfer.Read(Positions));
+            foreach (var p in c.Track) c.Select(p.Id, true);
+            c.SaveTrackRoute(1);
+            Check(c.SavedRoutes.Single().Points.Count == 2 && c.Track.Count == 3, "simplification");
+            Check(c.Undo() && !c.SavedRoutes.Any(), "route undo");
+            var last = c.Track.Last();
+            last.Name = "Finish";
+            last.Locked = false;
+            c.Select(last.Id, false);
+            c.MoveSelected(10, 2);
+            c = ChartData.FromJson(c.ToJson());
+            Check(c.Track.Last().Name == "Finish" && !c.Track.Last().Locked, "track edits lost");
+            ChartVoyage.ApplyToChart(c, VoyageTransfer.Read(Positions), true);
+            Check(c.Track.Count == 3, "edited tail duplicated");
+            Check(ChartData.WindSeason(24*24, 92, out _) == 1 &&
+                ChartData.WindSeason(24*24, 365, out _) == 0, "season calendar");
+        }
+
+        private static void TransferParity()
+        {
+            var c = new ChartData();
+            var input = "{\"type\":\"session\",\"game\":\"one\"}\n" + Positions + "\n{\"type\":\"session\",\"game\":\"two\"}\n" + Positions;
+            Check(VoyageTransfer.Import(c, VoyageTransfer.Read(input)) == 3, "latest game");
+            Check(VoyageTransfer.Import(c, VoyageTransfer.Read(input)) == 0 && c.Track.Count == 3, "duplicates");
+            string export = VoyageTransfer.Export(c, "Sample", 1, 2, "test");
+            var parsed = ChartVoyage.ParseVoyageFile(SimpleJson.ParseObject(export), "Sample");
+            Check(parsed.Points.Count == 2 && parsed.Points[0].WindDeg == 270 && !export.Contains("utc"), "comparison round trip");
+            var live = VoyageTransfer.Read("{\"type\":\"position\",\"lat\":20,\"lon\":2,\"day\":2,\"hour\":8}");
+            ChartVoyage.ApplyToChart(c, live, false);
+            Check(c.Undo() && c.Track.Count == 1 && c.Track[0].Lon == 2, "undo lost live append");
+            Check(c.Redo() && c.Track.Count == 4, "redo duplicated live append");
+            Check(VoyageTransfer.Read("Day: 1\n20 3 6 0\n21, 4").Points.Count == 2, "pasted positions");
         }
 
         private static void ExchangeRoundTrip()
@@ -1035,6 +1322,11 @@ namespace ChartroomAtSea.Tests
                 chart.Layers["vanillaMap"] = true;
                 var shown = ChartMap.Islands(chart);
                 var eastwind = shown.Single(p => p.Island.Id == "aestrin/eastwind");
+                var mission = new ChartSearch { IslandId = eastwind.Island.Id, Extra = new Dictionary<string, object> { ["recorded"] = true } };
+                Check(!chart.Shown(mission) && chart.Shown(new ChartSearch { IslandId = mission.IslandId }), "map must hide only recorded clues");
+                chart.Layers["vanillaMap"] = false;
+                Check(chart.Shown(mission), "mission did not return when map hidden");
+                chart.Layers["vanillaMap"] = true;
                 Check(Math.Abs(eastwind.Lon - 0.21702) < 1e-4 && Math.Abs(eastwind.Lat - 40.91555) < 1e-4, "Eastwind is not where the game puts it");
                 Check(!shown.Any(p => p.Island.Secret) && !shown.Any(p => p.Island.LayerKey != null), "secret or mod islands showed without their switches");
                 chart.Layers["secretIslands"] = chart.Layers["modHuelva"] = true;
@@ -1492,7 +1784,7 @@ namespace ChartroomAtSea.Tests
             Check(chart.Track.Count == 2, "expected 2 positions after first live update");
 
             Check(chart.Undo(), "undo returned false");
-            Check(chart.Track.Count == 1 && chart.Track[0].Source != "manual", "undo erased live Voyage Recorder position (count=" + chart.Track.Count + ")");
+            Check(chart.Track.Count == 1 && chart.Track[0].Source == "voyage", "undo erased live Voyage Recorder position (count=" + chart.Track.Count + ")");
 
             var live2 = ChartVoyage.ReadVoyageRecorder("{\"type\":\"position\",\"day\":12,\"hour\":7.5,\"lat\":21.0,\"lon\":11.0}", carry, latestGame: false);
             ChartVoyage.ApplyToChart(chart, live2, firstRun: false);

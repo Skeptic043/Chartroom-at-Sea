@@ -16,7 +16,7 @@ Drag with `Measure` to check a bearing and distance, or use `Plot route` to clic
 
 ## Rough area and Search area
 
-Drag a `Rough area` for a general distance guess, or drag mission directions from your ports with `Search area` and overlap them to narrow down an uncharted island.
+Drag a `Rough area` for a general distance guess, or drag mission directions from your ports with `Search area` and give them the same destination name to see where they overlap.
 
 ![Using Rough area and overlapping Search areas to narrow down an island](https://raw.githubusercontent.com/Skeptic043/sailwind-chartroom/main/assets/guide/search-areas.webp)
 

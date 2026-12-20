@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.7
+
+### New
+- Search areas with the same name now automatically hide redundant areas, matching desktop Chartroom. (thank you Dixit on Discord)
+- Added `Resolve to location` for search areas and rough areas.
+- Naming a location the same name as a search area clears the search area mark
+- Select navigator fixes to see where their readings overlap and plot your position. Use `Navigator fixes per tool` in the config to limit how many readings each instrument shows
+- Recorded wind arrows change color with the seasons. You can change each season's color under `Chart` in the config and hide individual seasons in the track key
+- You can edit track positions, connect gaps and save selected positions as a route
+- Added options to import a track, paste positions and save a voyage to a file under `Voyage`
+- Added a scroll bar for long menus
+
+### Changed
+- Recorded mission and hint searches are hidden while the map shows their destination
+
 ## 0.8.4
 
 ### Fixed

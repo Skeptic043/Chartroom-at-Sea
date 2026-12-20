@@ -57,6 +57,15 @@ namespace ChartroomAtSea
         public static int NameRank(IslandCatalog.Island island) =>
             Array.IndexOf(Capitals, island.Id) >= 0 ? 0 : Array.IndexOf(Standalone, island.Id) >= 0 ? 1 : 2;
 
+        public static bool Reveals(ChartData chart, ChartSearch search)
+        {
+            if (!Enabled || !chart.Layer("vanillaMap")) return false;
+            var island = IslandCatalog.Find(search.IslandId) ?? IslandCatalog.ByName(search.Label);
+            return island != null && island.OnMap && !float.IsNaN(island.Lon) &&
+                (!island.Secret || chart.Layer("secretIslands")) && (island.LayerKey == null || chart.Layer(island.LayerKey)) &&
+                (island.Number <= 0 || ScrambledOffset(island.Number) != null);
+        }
+
         public static List<Placed> Islands(ChartData chart)
         {
             var placed = new List<Placed>();

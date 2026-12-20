@@ -61,6 +61,7 @@ Settings are in `BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg` afte
 | `Right click tool` | `Measure` | The chart tool right click uses: `Measure`, `Add location`, `Select & pan`, `Add note`, `Encounter`, `Plot route`, `Rough area`, `Search area` or `Add wind` |
 | `Show prompt when locked` | On | Shows the prompt and highlight on a chart locked with a hammer |
 | `Compass points` | `16` | Under `Tools`, choose 8, 16 or 32 directions for `Search area` to snap to |
+| `Navigator fixes per tool` | `0` | Under `Tools`, show the latest 1 to 50 fixes from each instrument. Zero shows all fixes |
 | `Favourite brushes` | Empty | Under `Tools`, stores the brushes you pin in `Draw` |
 | `Picture folders` | Empty | Under `Artwork`, folders to choose pictures from separated by `\|` (subfolders included; PNG, JPEG, GIF, BMP everywhere; WebP on Windows only) |
 | `Tools on game charts` | On | Lets the chart key open vanilla game charts for custom charting |
@@ -78,7 +79,11 @@ Settings are in `BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg` afte
 | `Boat color` | Dark ink | Color of boat markers |
 | `Track day color` | Deep navy | The colour of Voyage Recorder track lines, day dots and latest position |
 | `Track night color` | Slate blue | The colour of Voyage Recorder night position rings |
-| `Track wind color` | Forest green | The colour of Voyage Recorder wind arrows |
+| `Track wind color` | Forest green | Wind arrows without a recorded game time |
+| `Winter track wind color` | Blue | Recorded wind arrows in midwinter |
+| `Spring track wind color` | Green | Recorded wind arrows in mid-spring |
+| `Summer track wind color` | Ochre | Recorded wind arrows in midsummer |
+| `Autumn track wind color` | Orange | Recorded wind arrows in mid-autumn |
 | `Navigator fix color` | Purple | The colour of Voyage Recorder navigator fixes |
 | `Hide coordinates` | Off | Hides latitude and longitude coordinates on the grid and in inspectors |
 | `Hide time readouts` | Off | Hides estimated passage time readouts on measure lines, kept lines, and routes |
