@@ -74,7 +74,7 @@ namespace ChartroomAtSea
             if (field == "copy")
             {
                 var copy = (ChartArt)art.Clone();
-                copy.Locked = false;
+                copy.Locked = copy.Unlisted = false;
                 if (copy.Fixed) copy.ScreenX = ChartData.Clamp(copy.ScreenX + 0.03, 0, 1);
                 else copy.Lon = Math.Min(180, copy.Lon + 16 * ChartData.SheetPerScreen / chart.Zoom);
                 chart.Place(copy);

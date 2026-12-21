@@ -26,6 +26,23 @@ namespace ChartroomAtSea
         public bool Locked;
         public Dictionary<string, object> Extra;
 
+        /// <summary>
+        /// Kept in the chart items list's hidden group; the chart still shows it. Desktop's field, held in Extra so
+        /// every kind saves it. Clones share Extra, so it is replaced, never changed in place.
+        /// </summary>
+        public bool Unlisted
+        {
+            get => Extra != null && Extra.TryGetValue("unlisted", out var value) && value is bool on && on;
+            set
+            {
+                if (value == Unlisted) return;
+                var extra = Extra == null ? new Dictionary<string, object>() : new Dictionary<string, object>(Extra);
+                if (value) extra["unlisted"] = true;
+                else extra.Remove("unlisted");
+                Extra = extra;
+            }
+        }
+
         public GeoPoint At => new GeoPoint(Lat, Lon);
         public virtual ChartItem Clone() => (ChartItem)MemberwiseClone();
     }
@@ -551,7 +568,7 @@ namespace ChartroomAtSea
         {
             if (Measure == null) return null;
             Record();
-            var line = new ChartLine { Id = NewId("line"), Lat = Measure.Lat, Lon = Measure.Lon, EndLat = Measure.EndLat, EndLon = Measure.EndLon, Locked = Measure.Locked, Extra = Measure.Extra };
+            var line = new ChartLine { Id = NewId("line"), Lat = Measure.Lat, Lon = Measure.Lon, EndLat = Measure.EndLat, EndLon = Measure.EndLon, Locked = Measure.Locked };
             Measure = null;
             Lines.Add(line);
             Reveal(line);
@@ -696,6 +713,26 @@ namespace ChartroomAtSea
                 if (item is ChartSavedRoute route) foreach (var point in route.Points) point.Locked = locked;
                 else if (item != null) item.Locked = locked;
             }
+        }
+
+        /// <summary>
+        /// Whether the chart items list has a row for the item: automatic track positions have none, and a saved
+        /// route stands for its own waypoints.
+        /// </summary>
+        public bool IsListed(ChartItem item) =>
+            item != null && !(item is ChartRoutePoint point && !Route.Contains(point)) && !(item is ChartTrackPoint tp && !tp.IsManual);
+
+        /// <summary>The selected items the chart items list has a row for.</summary>
+        public List<ChartItem> SelectedListed() => Selection.ConvertAll(Item).FindAll(IsListed);
+
+        /// <summary>Moves the selected items to the list's hidden group, or back when they are all in it.</summary>
+        public void ToggleUnlisted()
+        {
+            var items = SelectedListed();
+            if (items.Count == 0) return;
+            bool unlisted = !items.TrueForAll(i => i.Unlisted);
+            Record();
+            foreach (var item in items) item.Unlisted = unlisted;
         }
 
         /// <summary>The selected items that a drag moves: unlocked and movable, a saved route standing for its waypoints.</summary>
@@ -1456,6 +1493,7 @@ namespace ChartroomAtSea
                     ["locked"] = Measure.Locked
                 }
             };
+            if (Measure != null && Measure.Unlisted) ((Dictionary<string, object>)((List<object>)json["measures"])[0])["unlisted"] = true;
             json["segments"] = Lines.ConvertAll(l =>
             {
                 var item = Json(l);
@@ -1595,7 +1633,8 @@ namespace ChartroomAtSea
                     chart.Measure = new ChartMeasure
                     {
                         Id = m.Str("id"), Lat = Clamp(lat.Value, -90, 90), Lon = Clamp(lon.Value, -180, 180),
-                        EndLat = Clamp(endLat.Value, -90, 90), EndLon = Clamp(endLon.Value, -180, 180), Locked = m.Bool("locked") ?? false
+                        EndLat = Clamp(endLat.Value, -90, 90), EndLon = Clamp(endLon.Value, -180, 180), Locked = m.Bool("locked") ?? false,
+                        Unlisted = m.Bool("unlisted") ?? false
                     };
             }
             foreach (var f in Each("segments"))

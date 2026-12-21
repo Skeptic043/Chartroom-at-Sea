@@ -25,7 +25,9 @@ namespace ChartroomAtSea
             Record();
             string id = split ? null : NewId("drawing");
             string name = split ? "" : parts.Find(p => p.Name.Length > 0)?.Name ?? "Drawing";
-            foreach (var p in parts) { p.GroupId = id; p.Name = name; }
+            // A drawing is one row in the chart items list: hidden there only when all its strokes were.
+            bool unlisted = parts.TrueForAll(p => p.Unlisted);
+            foreach (var p in parts) { p.GroupId = id; p.Name = name; if (!split) p.Unlisted = unlisted; }
             Select(parts[0].Id, false);
         }
 

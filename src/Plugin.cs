@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
@@ -29,6 +31,7 @@ namespace ChartroomAtSea
         internal static ConfigEntry<bool> LockedPrompt;
         internal static ConfigEntry<int> SearchPoints;
         internal static ConfigEntry<string> FavouriteBrushes;
+        internal static ConfigEntry<string> CollapsedItemGroups;
         internal static ConfigEntry<string> PictureFolders;
         /// <summary>Shows the Map menu, whose layers reveal where things really are. Off by default.</summary>
         internal static ConfigEntry<bool> MapMenu;
@@ -126,6 +129,13 @@ namespace ChartroomAtSea
                 "Shows the open chart prompt and highlight on a chart locked with a hammer.");
             FavouriteBrushes = Config.Bind("Tools", "Favourite brushes", "",
                 "Brushes pinned in Draw. Use the favourite buttons on the chart to change this list.");
+            CollapsedItemGroups = Config.Bind("Tools", "Collapsed item groups", "hidden",
+                "Groups folded up in Chart items. Click a group's heading on the chart to change this list.");
+            CollapsedItemGroups.SettingChanged += (_, __) =>
+            {
+                if (ChartMode.Ui != null) ChartMode.Ui.CollapsedGroups = ReadItemGroups();
+                RedrawAllParchments();
+            };
             var recent = Config.Bind("Tools", "Navigator fixes per tool", 0,
                 new ConfigDescription("Show only the latest readings from each instrument. Zero shows all readings.", new AcceptableValueRange<int>(0, 50)));
             ChartData.RecentFixLimit = recent.Value;
@@ -230,6 +240,16 @@ namespace ChartroomAtSea
             Patch(harmony, typeof(ShipItemFoldable), "OnLoad", nameof(Patches.FoldableLoadPostfix), prefix: false);
             Patch(harmony, typeof(ShipItem), "UpdateLookText", nameof(Patches.UpdateLookTextPostfix), prefix: false);
             FoundLoot.Install(Config);
+        }
+
+        internal static HashSet<string> ReadItemGroups() =>
+            new HashSet<string>(CollapsedItemGroups.Value.Split(',').Select(g => g.Trim()).Where(g => g.Length > 0));
+
+        internal static void ToggleItemGroup(string group)
+        {
+            var groups = ReadItemGroups();
+            if (!groups.Remove(group)) groups.Add(group);
+            CollapsedItemGroups.Value = string.Join(",", groups);
         }
 
         /// <summary>Every sea chart and game chart, drawn again.</summary>

@@ -106,6 +106,7 @@ namespace ChartroomAtSea.Tests
             Run("image decoders handle BMP, GIF and WebP headers and pixels", ImageDecodingChecks);
             Run("tool buttons use plain ink and Chart items search says Search...", ToolInkAndSearchChecks);
             Run("pinned artwork stays on view across pan, moves in view space, and reloads", PinnedArtworkStaysOnView);
+            Run("chart items fold by type and move to the hidden group, kept with the chart", ItemGroupsAndHiding);
             Run("undo does not erase live Voyage Recorder positions", UndoKeepsLiveVoyagePositions);
             Run("save gameId and per-parchment sync opt-in persist across reloads", GameIdAndSyncOptInPersist);
             Run("ChartSync diffs, applies desktop ops safely across undo, and fits the Sync menu", ChartSyncRoundTripAndUndoSafety);
@@ -702,6 +703,80 @@ namespace ChartroomAtSea.Tests
             Check(VoyageTransfer.Read("Day: 1\n20 3 6 0\n21, 4").Points.Count == 2, "pasted positions");
         }
 
+        private static void ItemGroupsAndHiding()
+        {
+            var chart = new ChartData();
+            var a = chart.AddLocation(15, 36); a.Name = "Alpha";
+            var b = chart.AddLocation(16, 36); b.Name = "Beta";
+            chart.AddRoutePoint(17, 36, null);
+            chart.SetMeasure(14, 35, 16, 36);
+            var ui = new ChartUiState { CollapsedGroups = new HashSet<string> { "hidden", "route" } };
+            string Rows(ChartData from) => string.Join("|", SheetLayout.ItemRows(from, ui).Select(r => r.Id == null ? r.Text + " (" + r.Count + ")" : "*" + r.Text));
+            Check(Rows(chart) == "- Locations (2)|*Alpha|*Beta|+ Waypoints (1)|- Measure line (1)|*Measure line", "groups: " + Rows(chart));
+
+            chart.Select(null, false);
+            Check(SheetLayout.Build(chart, ui).Single(e => e.Text == "Hide from list").Action == null, "hide offered with nothing selected");
+            chart.Select(a.Id, false);
+            chart.Select(chart.Measure.Id, true);
+            var hide = SheetLayout.Build(chart, ui).Single(e => e.Action == "items-hide");
+            Check(hide.Text == "Hide from list" && hide.Rect.Y >= SheetLayout.ItemsList.Top, "hide button label or place");
+            chart.ToggleUnlisted();
+            const string hidden = "- Locations (1)|*Beta|+ Waypoints (1)|+ Hidden from list (2)";
+            Check(Rows(chart) == hidden, "hidden: " + Rows(chart));
+            Check(SheetLayout.Build(chart, ui).Single(e => e.Action == "items-hide").Text == "Show in list", "show label");
+            Check(SheetLayout.Build(chart, ui).Any(e => e.Text == "+ Hidden from list"), "hidden heading does not fit");
+            Check(chart.Item(a.Id) != null && chart.Hits(MapOf(chart), MapOf(chart).CenterX, MapOf(chart).CenterY) != null, "hidden item left the chart");
+            Check(Rows(ChartData.FromJson(chart.ToJson())) == hidden, "hidden group was not saved");
+            Check(chart.Undo() && !chart.Item(a.Id).Unlisted && !chart.Measure.Unlisted && chart.Redo() && chart.Item(a.Id).Unlisted, "undo or redo");
+
+            // Shift selects a range of rows, Ctrl adds or removes one, and a plain click starts over.
+            var picking = new ChartUiState();
+            string Picked() => string.Join("|", chart.Selection.Select(id => SheetLayout.ItemName(chart, chart.Item(id))));
+            chart.ToggleUnlisted();
+            SheetLayout.SelectRow(chart, picking, a.Id, false, false);
+            SheetLayout.SelectRow(chart, picking, chart.Measure.Id, true, false);
+            Check(Picked() == "Alpha|Beta|Waypoint 1|Measure line", "range: " + Picked());
+            SheetLayout.SelectRow(chart, picking, b.Id, true, false);
+            Check(Picked() == "Alpha|Beta", "shorter range: " + Picked());
+            SheetLayout.SelectRow(chart, picking, a.Id, false, true);
+            Check(Picked() == "Beta", "Ctrl removes: " + Picked());
+            SheetLayout.SelectRow(chart, picking, chart.Measure.Id, false, false);
+            SheetLayout.SelectRow(chart, picking, a.Id, false, true);
+            Check(Picked() == "Measure line|Alpha", "Ctrl adds: " + Picked());
+            chart.ToggleUnlisted();
+
+            // Searching looks inside folded groups.
+            ui.ItemsSearch = "alph";
+            Check(Rows(chart) == "- Hidden from list (1)|*Alpha", "search: " + Rows(chart));
+            ui.ItemsSearch = "";
+            chart.ToggleUnlisted();
+            Check(Rows(chart).StartsWith("- Locations (2)") && !Rows(chart).Contains("Hidden"), "show in list");
+
+            // A kept line is a new item, and a drawing is hidden only when all its strokes were.
+            chart.Select(chart.Measure.Id, false);
+            chart.ToggleUnlisted();
+            Check(!chart.KeepMeasure().Unlisted, "kept line started hidden");
+            var strokes = new[] { "s1", "s2" }.Select(id => new ChartArt { Id = id, Style = "fountain", Lon = 15, Lat = 36, Points = new double[] { 0, 0, 1, 1 } }).ToArray();
+            chart.Art.AddRange(strokes);
+            chart.Select("s1", false);
+            chart.ToggleUnlisted();
+            chart.Select("s2", true);
+            chart.GroupDrawing(false);
+            Check(!strokes[0].Unlisted && !strokes[1].Unlisted, "partly hidden drawing");
+            chart.ToggleUnlisted();
+            Check(strokes[0].Unlisted && strokes[1].Unlisted, "a drawing hides whole");
+            chart.ToggleUnlisted();
+            chart.Select("s2", false);
+            SheetLayout.SelectRow(chart, picking, a.Id, true, false);
+            Check(chart.IsSelected("s1") && chart.IsSelected("s2") && chart.IsSelected(b.Id) && chart.PrimaryId == a.Id, "range from a grouped drawing: " + Picked());
+
+            // Every other kind keeps the flag too.
+            var kinds = ChartData.FromJson(SimpleJson.ParseObject(@"{""savedRoutes"":[{""id"":""r"",""name"":""R"",""unlisted"":true,""points"":[{""id"":""p"",""lat"":1,""lon"":1}]}],
+                ""navigatorFixes"":[{""id"":""f"",""lat"":1,""t"":5,""tool"":""quadrant"",""unlisted"":true}],
+                ""track"":[{""id"":""t"",""lat"":1,""lon"":1,""event"":""mark"",""unlisted"":true}]}"));
+            Check(Rows(ChartData.FromJson(kinds.ToJson())) == "+ Hidden from list (3)", "other kinds: " + Rows(kinds));
+        }
+
         private static void ExchangeRoundTrip()
         {
             var chart = new ChartData { FollowLive=true, FollowStartOffset=123 };
@@ -713,7 +788,7 @@ namespace ChartroomAtSea.Tests
             chart.Select("s0",false); chart.Select("s1",true);
             chart.GroupDrawing(false);
             chart.Select("s1",false);
-            Check(chart.SelectedStrokes().Count==2 && SheetLayout.ChartItems(chart,new ChartUiState {ItemsFilter="drawings"}).Count==2,"group selection/list");
+            Check(chart.SelectedStrokes().Count==2 && SheetLayout.ItemRows(chart,new ChartUiState {ItemsFilter="drawings"}).Count(r=>r.Id!=null)==2,"group selection/list");
             chart.GroupDrawing(true);
             Check(chart.Undo() && chart.SelectedStrokes().Count==2,"undo split lost parts");
             chart.MoveSelected(99999,0);
@@ -762,9 +837,9 @@ namespace ChartroomAtSea.Tests
             Check(chart.ToJson().Arr("imageAssets").Count == 0 && chart.Undo(), "orphaned artwork");
             var sample = (ChartArt)chart.Item("s");
             var ui = new ChartUiState { ItemsFilter = "drawings", OpenMenu = "View" };
-            Check(SheetLayout.ChartItems(chart, ui).Single().Key == "s", "drawings filter");
+            Check(SheetLayout.ItemRows(chart, ui).Single(r => r.Id != null).Id == "s", "drawings filter");
             ui.ItemsFilter = "artwork";
-            Check(SheetLayout.ChartItems(chart, ui).Single().Key == "p", "artwork filter");
+            Check(SheetLayout.ItemRows(chart, ui).Single(r => r.Id != null).Id == "p", "artwork filter");
             foreach (string layer in new[] { "artwork", "drawings", "chartBorder" })
             {
                 var toggle = SheetLayout.Build(chart, ui).Single(e => e.Action == "layer:" + layer);

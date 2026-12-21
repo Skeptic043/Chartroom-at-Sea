@@ -128,7 +128,8 @@ namespace ChartroomAtSea
                 MapMenu = Plugin.MapMenu.Value,
                 VoyageMenu = Plugin.VoyageMenu.Value,
                 ClimateColourblind = Plugin.ClimateWindsColourblind.Value,
-                TutorialWelcome = !Plugin.TutorialSeen.Value
+                TutorialWelcome = !Plugin.TutorialSeen.Value,
+                CollapsedGroups = Plugin.ReadItemGroups()
             };
             foreach (string id in Plugin.FavouriteBrushes.Value.Split(','))
                 if (Brush.Find(id) != null && !Ui.Favourites.Contains(id)) Ui.Favourites.Add(id);
@@ -1213,6 +1214,8 @@ namespace ChartroomAtSea
                     Ui.OpenMenu = Ui.OpenMenu == arg ? null : arg;
                     if (Ui.OpenMenu != null) Ui.LibraryOpen = Ui.BoatsOpen = Ui.CompareOpen = Ui.FollowConfirmOpen = false; // a library would show through the menu
                     return;
+                case "items-group": Plugin.ToggleItemGroup(arg); return;
+                case "items-hide": chart.ToggleUnlisted(); break;
                 case "items-filter": Ui.ItemsFilter = arg; Ui.ItemsScroll = 0; return;
                 case "brush-group": Ui.BrushGroup = arg; return;
                 case "favourite":
@@ -1267,8 +1270,9 @@ namespace ChartroomAtSea
                 case "layer": chart.Layers[arg] = !chart.Layer(arg); return; // the View menu stays open while ticking
                 case "item":
                     if (Ui.Tool == "draw" || Ui.Tool == "art") SetTool("select");
-                    chart.Select(arg, Shift);
-                    if (chart.IsSelected(arg) && !(chart.Item(arg) is ChartArt pinnedArt && !pinnedArt.IsStroke && pinnedArt.Fixed)) chart.CenterOn(arg);
+                    bool several = Shift || Ctrl;
+                    SheetLayout.SelectRow(chart, Ui, arg, Shift, Ctrl);
+                    if (!several && !(chart.Item(arg) is ChartArt pinnedArt && !pinnedArt.IsStroke && pinnedArt.Fixed)) chart.CenterOn(arg);
                     break;
                 case "show-name": if (feature != null) { chart.Record(); feature.ShowName = !feature.ShowName; } break;
                 case "show-island":

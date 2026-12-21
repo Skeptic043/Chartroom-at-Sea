@@ -89,10 +89,14 @@ namespace ChartroomAtSea
         public string LibrarySearch = "", LibraryRegion;
         public int LibraryScroll;
         public string ItemsSearch = "", ItemsFilter = "all";
+        /// <summary>The groups folded up in the chart items list: item kinds, or "hidden".</summary>
+        public HashSet<string> CollapsedGroups = new HashSet<string>();
         public bool BoatsOpen;
         public string BoatSearch = "", BoatProvider;
         public int BoatScroll;
         public int ItemsScroll;
+        /// <summary>The row a Shift-click in the chart items list extends from.</summary>
+        public string ItemsAnchor;
         public bool MapMenu;
         public bool VoyageMenu = true;
         /// <summary>The drop-down list open under one of the panel's choice buttons, by name.</summary>
@@ -1340,18 +1344,76 @@ namespace ChartroomAtSea
             }
         }
 
-        public static List<KeyValuePair<string, string>> ChartItems(ChartData chart, ChartUiState ui)
+        /// <summary>The list's groups by item kind, named and ordered as on desktop. The hidden group comes last.</summary>
+        private static readonly KeyValuePair<string, string>[] ItemGroups =
         {
-            var items = new List<KeyValuePair<string, string>>();
+            Group("feature", "Locations"), Group("route", "Waypoints"), Group("saved-route", "Saved routes"), Group("search", "Search areas"),
+            Group("measure", "Measure line"), Group("line", "Kept lines"), Group("wind", "Wind"), Group("dr", "Dead reckoning"),
+            Group("note", "Notes"), Group("art", "Artwork"), Group("stroke", "Drawings"), Group("fix", "Navigator fixes"),
+            Group("track", "Track positions"), Group("hidden", "Hidden from list")
+        };
+
+        private static KeyValuePair<string, string> Group(string id, string label) => new KeyValuePair<string, string>(id, label);
+
+        /// <summary>A row of the chart items list: a group's heading, which has no item ID, or an item.</summary>
+        public struct ItemRow
+        {
+            public string Id, Text, Action;
+            /// <summary>How many items a heading's group holds.</summary>
+            public int Count;
+        }
+
+        public static List<ItemRow> ItemRows(ChartData chart, ChartUiState ui)
+        {
+            var groups = new Dictionary<string, List<ItemRow>>();
             string search = ui.ItemsSearch.Trim();
             foreach (var item in ListedItems(chart))
             {
                 if (ui.ItemsFilter != "all" && (!(item is ChartArt art) || art.Layer != ui.ItemsFilter)) continue;
                 string name = ItemName(chart, item);
-                if (search.Length == 0 || name.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0)
-                    items.Add(new KeyValuePair<string, string>(item.Id, name));
+                if (search.Length > 0 && name.IndexOf(search, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                string group = item.Unlisted ? "hidden" : chart.KindOf(item);
+                if (!groups.TryGetValue(group, out var members)) groups[group] = members = new List<ItemRow>();
+                members.Add(new ItemRow { Id = item.Id, Text = name, Action = "item:" + item.Id });
             }
-            return items;
+            var rows = new List<ItemRow>();
+            foreach (var group in ItemGroups)
+            {
+                if (!groups.TryGetValue(group.Key, out var members)) continue;
+                // Searching opens every group with a match, and filtering opens the filtered group.
+                bool forced = search.Length > 0 || ui.ItemsFilter != "all" && group.Key != "hidden";
+                bool open = forced || !ui.CollapsedGroups.Contains(group.Key);
+                rows.Add(new ItemRow { Text = (open ? "- " : "+ ") + group.Value, Count = members.Count, Action = forced ? null : "items-group:" + group.Key });
+                if (open) rows.AddRange(members);
+            }
+            return rows;
+        }
+
+        /// <summary>
+        /// A click on an item's row: alone it selects the item, with Ctrl it adds or removes it, and with Shift it
+        /// selects the rows from the last one clicked.
+        /// </summary>
+        public static void SelectRow(ChartData chart, ChartUiState ui, string id, bool shift, bool ctrl)
+        {
+            if (shift)
+            {
+                string anchor = ui.ItemsAnchor != null && chart.IsSelected(ui.ItemsAnchor) ? ui.ItemsAnchor : chart.PrimaryId;
+                var rows = ItemRows(chart, ui).FindAll(r => r.Id != null);
+                // A grouped drawing's row stands for whichever of its strokes was picked on the chart.
+                string group = (chart.Item(anchor) as ChartArt)?.GroupId;
+                int from = rows.FindIndex(r => r.Id == anchor || group != null && (chart.Item(r.Id) as ChartArt)?.GroupId == group), to = rows.FindIndex(r => r.Id == id);
+                if (anchor != null && from >= 0 && to >= 0)
+                {
+                    chart.Select(null, false);
+                    // The clicked row goes last, as the one the inspector shows.
+                    for (int i = from; i != to; i += Math.Sign(to - from)) chart.Select(rows[i].Id, true);
+                    chart.Select(id, true);
+                    ui.ItemsAnchor = anchor;
+                    return;
+                }
+            }
+            chart.Select(id, ctrl);
+            ui.ItemsAnchor = id;
         }
 
         /// <summary>Every item the list shows; a saved route stands for its own waypoints, and automatic track points stay off the list.</summary>
@@ -1361,13 +1423,11 @@ namespace ChartroomAtSea
             foreach (var item in chart.AllItems())
             {
                 if (item is ChartArt part && part.GroupId != null && !groups.Add(part.GroupId)) continue;
-                if (item is ChartRoutePoint point && !chart.Route.Contains(point)) continue;
-                if (item is ChartTrackPoint tp && !tp.IsManual) continue;
-                yield return item;
+                if (chart.IsListed(item)) yield return item;
             }
         }
 
-        private const float ItemsHeader = 220;
+        private const float ItemsHeader = 220 + ButtonHeight + 8;
 
         public static SheetRect ItemsList => new SheetRect(Right.X + 18, Right.Y + 16, Right.W - 36, Right.H - ItemsHeader - 32);
 
@@ -1379,7 +1439,7 @@ namespace ChartroomAtSea
             list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = panel, Ink = Ink.ChartPaper });
             list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = panel, Ink = Ink.Line });
             float x = panel.X + 18, w = panel.W - 36, top = panel.Top - 16;
-            var items = ChartItems(chart, ui);
+            var items = ItemRows(chart, ui);
             int total = 0;
             foreach (var _ in ListedItems(chart)) total++;
             list.Add(Text(x, top, w, "Chart items", TitleText, Ink.Text));
@@ -1395,6 +1455,10 @@ namespace ChartroomAtSea
             string filter = ui.ItemsFilter == "artwork" ? "Artwork" : ui.ItemsFilter == "drawings" ? "Drawings" : "All";
             string next = ui.ItemsFilter == "all" ? "artwork" : ui.ItemsFilter == "artwork" ? "drawings" : "all";
             list.Add(Button(new SheetRect(x, top - ButtonHeight, w, ButtonHeight), "Filter - " + filter, "items-filter:" + next));
+            top -= ButtonHeight + 8;
+            var selected = chart.SelectedListed();
+            list.Add(Button(new SheetRect(x, top - ButtonHeight, w, ButtonHeight), selected.Count > 0 && selected.TrueForAll(i => i.Unlisted) ? "Show in list" : "Hide from list",
+                selected.Count > 0 ? "items-hide" : null));
 
             var area = ItemsList;
             int rows = ItemsRows;
@@ -1404,11 +1468,22 @@ namespace ChartroomAtSea
             float y = area.Top;
             for (int i = ui.ItemsScroll; i < items.Count && i < ui.ItemsScroll + rows; i++)
             {
+                var row = items[i];
+                float indent = row.Id == null ? 0 : 20;
                 list.Add(new SheetElement
                 {
-                    Kind = SheetElement.Kinds.Button, Rect = new SheetRect(area.X, y - Row, area.W, Row), Text = Fit(items[i].Value, area.W - 28, SmallText),
-                    Size = SmallText, Ink = Ink.Text, Frameless = true, On = chart.IsSelected(items[i].Key), Action = "item:" + items[i].Key
+                    Kind = SheetElement.Kinds.Button, Rect = new SheetRect(area.X + indent, y - Row, area.W - indent, Row), Text = Fit(row.Text, area.W - indent - 28, SmallText),
+                    Size = SmallText, Ink = row.Id == null ? Ink.Muted : Ink.Text, Frameless = true, On = row.Id != null && chart.IsSelected(row.Id), Action = row.Action
                 });
+                if (row.Id == null)
+                {
+                    float line = SmallText * 1.3f;
+                    list.Add(new SheetElement
+                    {
+                        Kind = SheetElement.Kinds.Text, Rect = new SheetRect(area.X, y - (Row + line) / 2, area.W - 8, line), Size = SmallText, Ink = Ink.Muted, Right = true,
+                        Text = row.Count.ToString(CultureInfo.InvariantCulture)
+                    });
+                }
                 y -= Row;
             }
             if (items.Count == 0)
@@ -1882,7 +1957,7 @@ namespace ChartroomAtSea
             ("The chart canvas", "Drag to pan, scroll to zoom, and middle-click to pan with any tool. Right-click measures by default, and double-click adds a location. Hold Shift and drag to select several items at once, or click stacked items to cycle through them."),
             ("Chart tools & inspector", "Give search areas the same name to see where they overlap. Select an area and choose Resolve to location when you find the island."),
             ("Routes and passage estimates", "Click waypoints with Plot route for a passage estimate. Shift-select track positions to save a route or navigator fixes to plot a location."),
-            ("Chart items", "Everything on this chart is listed on the right. Search or filter the list, and click any item to inspect, hide or lock it."),
+            ("Chart items", "Everything on this chart is listed on the right by type. Click a heading to fold its group, or any item to inspect, hide or lock it."),
             ("Sharing and desktop sync", "Use File to import or export editable chart and drawing PNGs. Use Sync to connect this chart live to desktop Chartroom."),
             ("View, Voyage and Map", "Open View to toggle chart layers. Use Voyage to follow, import or save a track. Filter seasonal winds in the track key. Map, when enabled in the BepInEx config, reveals island locations and trade winds."),
             ("You're ready to chart", "Press the '?' button anytime to replay this tutorial or view Controls. Change your chart key, right-click tool, chart colors and enable the 'Map' menu in the config file at BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg or in game using BepInEx Configuration Manager.")
