@@ -11,11 +11,12 @@ namespace ChartroomAtSea
     [BepInPlugin(Guid, Name, Version)]
     [BepInDependency(FoundLoot.WrecksId, BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency(FoundLoot.BarrelsId, BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency(RadRefinementsCompat.PluginId, BepInDependency.DependencyFlags.SoftDependency)]
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Guid = "com.skeptic043.sailwind.chartroomatsea";
         public const string Name = "Chartroom at Sea";
-        public const string Version = "0.9.0";
+        public const string Version = "0.9.11";
 
         internal static ManualLogSource Log;
         internal static Plugin Instance;
@@ -25,10 +26,16 @@ namespace ChartroomAtSea
 
         /// <summary>Opens and closes a parchment's chart. E is free by default: Sailwind binds it to nothing in use.</summary>
         internal static ConfigEntry<KeyboardShortcut> ChartKey;
+        /// <summary>Modifier key held with 1-5 to open a chart straight into chart mode.</summary>
+        internal static ConfigEntry<string> InventoryOpenModifier;
+        /// <summary>Lets inventory quick-open also open vanilla game charts (and Climate wind charts).</summary>
+        internal static ConfigEntry<bool> QuickMapGameCharts;
         /// <summary>The chart tool right click uses, whichever tool is picked for left click.</summary>
         internal static ConfigEntry<string> RightClickTool;
         /// <summary>Shows the prompt and highlight on a parchment nailed with a hammer. It opens either way.</summary>
         internal static ConfigEntry<bool> LockedPrompt;
+        internal static ConfigEntry<string> ChartBackground;
+        internal static ConfigEntry<UnityEngine.Color> ParchmentColor;
         internal static ConfigEntry<int> SearchPoints;
         internal static ConfigEntry<string> FavouriteBrushes;
         internal static ConfigEntry<string> CollapsedItemGroups;
@@ -68,6 +75,8 @@ namespace ChartroomAtSea
 
         private void Update()
         {
+            QuickMap.Tick();
+            if (ChartMode.Current != null) RadRefinementsCompat.UpdateWhileOpen();
             if (searchCheckDue && GameState.playing && Port.ports != null && FloatingOriginManager.instance != null) CheckSearchAreas();
             if (!ReadClock()) return;
             // Every chart takes the new clock's miles, so nothing moves; synced charts go to desktop with them.
@@ -122,6 +131,13 @@ namespace ChartroomAtSea
             Instance = this;
             ChartKey = Config.Bind("Controls", "Chart key", new KeyboardShortcut(UnityEngine.KeyCode.E),
                 "Opens the chart you are looking at, and puts it down again.");
+            InventoryOpenModifier = Config.Bind("Controls", "Inventory open modifier", "Shift",
+                new ConfigDescription("Modifier key held with 1-5 to withdraw a chart straight into chart mode (matches left or right key).",
+                    new AcceptableValueList<string>("Shift", "Ctrl", "Alt")));
+            SheetLayout.InventoryOpenModifier = InventoryOpenModifier.Value;
+            InventoryOpenModifier.SettingChanged += (_, __) => { SheetLayout.InventoryOpenModifier = InventoryOpenModifier.Value; RedrawAllParchments(); };
+            QuickMapGameCharts = Config.Bind("Controls", "Inventory open includes game charts", false,
+                "Allows the inventory open modifier + 1-5 to also open vanilla game charts and Climate wind charts straight into chart mode.");
             RightClickTool = Config.Bind("Controls", "Right click tool", "Measure",
                 new ConfigDescription("The chart tool right click uses while the chart is open. Middle click always moves the chart.",
                     new AcceptableValueList<string>("Measure", "Add location", "Select & pan", "Add note", "Encounter", "Plot route", "Rough area", "Search area", "Add wind")));
@@ -137,7 +153,7 @@ namespace ChartroomAtSea
                 RedrawAllParchments();
             };
             var recent = Config.Bind("Tools", "Navigator fixes per tool", 0,
-                new ConfigDescription("Show only the latest readings from each instrument. Zero shows all readings.", new AcceptableValueRange<int>(0, 50)));
+                new ConfigDescription("CREW MOD ONLY: Show only the latest readings from each instrument. Zero shows all readings.", new AcceptableValueRange<int>(0, 50)));
             ChartData.RecentFixLimit = recent.Value;
             recent.SettingChanged += (_, __) => { ChartData.RecentFixLimit = recent.Value; RedrawAllParchments(); };
             SearchPoints = Config.Bind("Tools", "Compass points", 16,
@@ -172,7 +188,15 @@ namespace ChartroomAtSea
             HighlightColor = BindColor("Chart", "Highlight color", ChartRenderer.DefaultHighlight, "Changes highlight color", c => ChartRenderer.Highlight = c, order: 50);
             InkColor = BindColor("Chart", "Text and ink color", ChartRenderer.DefaultInk, "Color of chart text and general ink.", c => ChartRenderer.InkColor = c, order: 49);
             GridColor = BindColor("Chart", "Grid color", ChartRenderer.DefaultGrid, "Color of latitude and longitude grid lines.", c => ChartRenderer.GridColor = c, order: 48);
-            PanelColor = BindColor("Chart", "Panel color", ChartRenderer.DefaultPanel, "Tints the panels, popout menus and overlays.", c => ChartRenderer.PanelColor = c, order: 47);
+            PanelColor = BindColor("Chart", "Panel color", ChartRenderer.DefaultPanel, "Tints the panels, popout menus and overlays.", c => ChartRenderer.PanelColor = c, order: 47, useAlpha: false);
+            ChartBackground = Config.Bind("Chart", "Chart background", PaperTheme.DefaultBackground,
+                new ConfigDescription("Background texture for sea charts. Ocean options reuse Sailwind's own map textures locally as a painted wash inside the chart grid. Shown on both open and closed charts.",
+                    new AcceptableValueList<string>(PaperTheme.Backgrounds), new ConfigurationManagerAttributes { Order = 52 }));
+            PaperTheme.Background = ChartBackground.Value;
+            ChartBackground.SettingChanged += (_, __) => { PaperTheme.Background = ChartBackground.Value; PaperTheme.Apply(); };
+            ParchmentColor = BindColor("Chart", "Parchment color", ChartRenderer.DefaultParchment,
+                "Tints the sea chart paper, ocean background, and open-chart panel fills. Darken to reduce glare in sunlight or lantern light.",
+                c => { PaperTheme.ParchmentTint = c; PaperTheme.Apply(); }, order: 51, useAlpha: false);
             // Renamed from "Route color" and "Wind color" when they stopped being black by default, so existing
             // configs, which hold the old black, take the new colours.
             RouteColor = BindColor("Chart", "Route line color", ChartRenderer.DefaultRoute, "Color of plotted and saved routes.", c => ChartRenderer.RouteColor = c, order: 46);
@@ -190,7 +214,7 @@ namespace ChartroomAtSea
                     "Color of recorded wind arrows in the middle of " + season.ToLowerInvariant() + ". Colors blend between seasons.",
                     c => ChartRenderer.SeasonalWind[index] = c, order: 40 - index);
             }
-            NavigatorFixColor = BindColor("Chart", "Navigator fix color", ChartRenderer.DefaultNavigatorFix, "Color of Voyage Recorder navigator fixes.", c => ChartRenderer.NavigatorFixColor = c, order: 36);
+            NavigatorFixColor = BindColor("Chart", "Navigator fix color", ChartRenderer.DefaultNavigatorFix, "CREW MOD ONLY: Color of Voyage Recorder navigator fixes.", c => ChartRenderer.NavigatorFixColor = c, order: 36);
             GameWorld.Install();
             ChartShops.Install();
             VoyageFollower.Install(gameObject);
@@ -233,13 +257,20 @@ namespace ChartroomAtSea
             Patch(harmony, typeof(SaveLoadManager), "LoadModData", nameof(Patches.LoadModDataPostfix), prefix: false);
             Patch(harmony, typeof(SaveLoadManager), "SaveModData", nameof(Patches.SaveModDataPrefix), prefix: true);
             Patch(harmony, typeof(StartMenu), "LateUpdate", nameof(Patches.StartMenuLateUpdatePrefix), prefix: true);
-            Patch(harmony, typeof(InventoryHotkeys), "Update", nameof(Patches.InventoryHotkeysPrefix), prefix: true);
+            var hotkeys = AccessTools.DeclaredMethod(typeof(InventoryHotkeys), "Update");
+            if (hotkeys != null)
+                harmony.Patch(hotkeys,
+                    prefix: new HarmonyMethod(AccessTools.Method(typeof(Patches), nameof(Patches.InventoryHotkeysPrefix))),
+                    postfix: new HarmonyMethod(AccessTools.Method(typeof(Patches), nameof(Patches.InventoryHotkeysPostfix))));
+            else
+                Log.LogError("InventoryHotkeys.Update was not found, so part of Chartroom at Sea will not work.");
             Patch(harmony, typeof(GoPointer), "DoRaycast", nameof(Patches.DoRaycastPostfix), prefix: false);
             Patch(harmony, typeof(GoPointerTargeter), "DisplayTargeter", nameof(Patches.DisplayTargeterPostfix), prefix: false);
             Patch(harmony, typeof(LookUI), "ShowLookText", nameof(Patches.ShowLookTextPostfix), prefix: false);
             Patch(harmony, typeof(ShipItemFoldable), "OnLoad", nameof(Patches.FoldableLoadPostfix), prefix: false);
             Patch(harmony, typeof(ShipItem), "UpdateLookText", nameof(Patches.UpdateLookTextPostfix), prefix: false);
             FoundLoot.Install(Config);
+            RadRefinementsCompat.Install(harmony);
         }
 
         internal static HashSet<string> ReadItemGroups() =>
@@ -259,12 +290,12 @@ namespace ChartroomAtSea
             foreach (var chart in GameChart.All()) chart.Redraw();
         }
 
-        private ConfigEntry<UnityEngine.Color> BindColor(string section, string key, UnityEngine.Color fallback, string description, Action<UnityEngine.Color> apply, int order)
+        private ConfigEntry<UnityEngine.Color> BindColor(string section, string key, UnityEngine.Color fallback, string description, Action<UnityEngine.Color> apply, int order, bool useAlpha = true)
         {
             var desc = new ConfigDescription(description, null, new ConfigurationManagerAttributes
             {
                 Order = order,
-                CustomDrawer = DrawColor
+                CustomDrawer = useAlpha ? (Action<ConfigEntryBase>)DrawColor : DrawColorRgb
             });
             var entry = Config.Bind(section, key, fallback, desc);
             apply(entry.Value);
@@ -279,7 +310,11 @@ namespace ChartroomAtSea
         private static UnityEngine.Texture2D swatchTex, checkerTex;
         private static readonly System.Collections.Generic.Dictionary<ConfigEntryBase, (UnityEngine.Color Color, string Draft)> HexDrafts = new System.Collections.Generic.Dictionary<ConfigEntryBase, (UnityEngine.Color, string)>();
 
-        private static void DrawColor(ConfigEntryBase entry)
+        private static void DrawColor(ConfigEntryBase entry) => DrawColorCore(entry, useAlpha: true);
+
+        private static void DrawColorRgb(ConfigEntryBase entry) => DrawColorCore(entry, useAlpha: false);
+
+        private static void DrawColorCore(ConfigEntryBase entry, bool useAlpha)
         {
             var c = (UnityEngine.Color)entry.BoxedValue;
             if (swatchTex == null)
@@ -288,7 +323,7 @@ namespace ChartroomAtSea
                 swatchTex.SetPixel(0, 0, UnityEngine.Color.white);
                 swatchTex.Apply();
             }
-            if (checkerTex == null)
+            if (useAlpha && checkerTex == null)
             {
                 checkerTex = new UnityEngine.Texture2D(12, 12) { filterMode = UnityEngine.FilterMode.Point, wrapMode = UnityEngine.TextureWrapMode.Repeat };
                 var light = new UnityEngine.Color32(190, 190, 190, 255);
@@ -301,28 +336,33 @@ namespace ChartroomAtSea
 
             UnityEngine.GUILayout.BeginVertical(UnityEngine.GUILayout.ExpandWidth(true));
 
-            // Row 1: color preview box (with checkerboard for opacity) + editable hex code (#RRGGBB or #RRGGBBAA).
+            // Row 1: color preview box (checkerboard only when opacity is editable) + editable hex code.
             UnityEngine.GUILayout.BeginHorizontal(UnityEngine.GUILayout.ExpandWidth(true));
             var swatchRect = UnityEngine.GUILayoutUtility.GetRect(56, 22, UnityEngine.GUILayout.Width(56), UnityEngine.GUILayout.Height(22));
             var prev = UnityEngine.GUI.color;
             UnityEngine.GUI.color = new UnityEngine.Color(0.25f, 0.25f, 0.25f, 1f);
             UnityEngine.GUI.DrawTexture(swatchRect, swatchTex);
             var inner = new UnityEngine.Rect(swatchRect.x + 1, swatchRect.y + 1, swatchRect.width - 2, swatchRect.height - 2);
-            UnityEngine.GUI.color = UnityEngine.Color.white;
-            UnityEngine.GUI.DrawTextureWithTexCoords(inner, checkerTex, new UnityEngine.Rect(0, 0, inner.width / 12f, inner.height / 12f));
-            UnityEngine.GUI.color = c;
+            if (useAlpha)
+            {
+                UnityEngine.GUI.color = UnityEngine.Color.white;
+                UnityEngine.GUI.DrawTextureWithTexCoords(inner, checkerTex, new UnityEngine.Rect(0, 0, inner.width / 12f, inner.height / 12f));
+            }
+            UnityEngine.GUI.color = useAlpha ? c : new UnityEngine.Color(c.r, c.g, c.b, 1f);
             UnityEngine.GUI.DrawTexture(inner, swatchTex);
             UnityEngine.GUI.color = prev;
 
             UnityEngine.GUILayout.Space(6);
-            string currentHex = "#" + UnityEngine.ColorUtility.ToHtmlStringRGBA(c);
+            string currentHex = "#" + (useAlpha ? UnityEngine.ColorUtility.ToHtmlStringRGBA(c) : UnityEngine.ColorUtility.ToHtmlStringRGB(c));
             string draft = HexDrafts.TryGetValue(entry, out var saved) && saved.Color == c ? saved.Draft : currentHex;
-            string edited = UnityEngine.GUILayout.TextField(draft, 9, UnityEngine.GUILayout.Width(86));
+            string edited = UnityEngine.GUILayout.TextField(draft, useAlpha ? 9 : 7, UnityEngine.GUILayout.Width(useAlpha ? 86 : 72));
             if (edited != draft)
             {
                 string candidate = edited.StartsWith("#") ? edited : "#" + edited;
-                if ((candidate.Length == 7 || candidate.Length == 9) && UnityEngine.ColorUtility.TryParseHtmlString(candidate, out var parsed))
+                bool validLength = candidate.Length == 7 || (useAlpha && candidate.Length == 9);
+                if (validLength && UnityEngine.ColorUtility.TryParseHtmlString(candidate, out var parsed))
                 {
+                    if (!useAlpha) parsed.a = c.a;
                     c = parsed;
                     entry.BoxedValue = c;
                     HexDrafts[entry] = (c, edited);
@@ -335,12 +375,12 @@ namespace ChartroomAtSea
             UnityEngine.GUILayout.FlexibleSpace();
             UnityEngine.GUILayout.EndHorizontal();
 
-            // Row 2: R, G, B, and Opacity sliders with clear labels.
+            // Row 2: R, G, B (and Opacity when used) sliders with clear labels.
             UnityEngine.GUILayout.BeginHorizontal(UnityEngine.GUILayout.ExpandWidth(true));
             float r = ChannelSlider("R", c.r, 14);
             float g = ChannelSlider("G", c.g, 14);
             float b = ChannelSlider("B", c.b, 14);
-            float a = ChannelSlider("Opacity", c.a, 48);
+            float a = useAlpha ? ChannelSlider("Opacity", c.a, 48) : c.a;
             UnityEngine.GUILayout.EndHorizontal();
 
             UnityEngine.GUILayout.EndVertical();
@@ -350,7 +390,7 @@ namespace ChartroomAtSea
             {
                 var updated = new UnityEngine.Color(r, g, b, a);
                 entry.BoxedValue = updated;
-                HexDrafts[entry] = (updated, "#" + UnityEngine.ColorUtility.ToHtmlStringRGBA(updated));
+                HexDrafts[entry] = (updated, "#" + (useAlpha ? UnityEngine.ColorUtility.ToHtmlStringRGBA(updated) : UnityEngine.ColorUtility.ToHtmlStringRGB(updated)));
             }
         }
 
@@ -377,7 +417,7 @@ namespace ChartroomAtSea
 
         private static class Patches
         {
-            internal static void DirectoryStartPrefix(PrefabsDirectory __instance) => Guard(() => { ParchmentTemplate.Register(__instance); ChartBottle.Register(__instance); ChartShops.StockLoaded(); });
+            internal static void DirectoryStartPrefix(PrefabsDirectory __instance) => Guard(() => { PaperTheme.CaptureSources(__instance); ParchmentTemplate.Register(__instance); ChartBottle.Register(__instance); ChartShops.StockLoaded(); });
 
             internal static void LoadModDataPostfix() => Guard(() =>
             {
@@ -419,8 +459,70 @@ namespace ChartroomAtSea
                 catch (Exception error) { Log.LogError(error); return true; }
             }
 
-            // The number keys swap inventory slots even with the cursor out; while a chart is open they are typing.
-            internal static bool InventoryHotkeysPrefix() => ChartMode.Current == null;
+            // The number keys swap inventory slots even with the cursor out; block them while typing, in file dialogs,
+            // or when looking at a table/wall chart. Modifier + 1-5 withdraws a chart straight into chart mode, while
+            // plain 1-5 withdraws it closed for placing. When holding an open chart outside text fields, 1-5 closes
+            // it and lets Sailwind stow it if the pressed slot is empty.
+            internal static bool InventoryHotkeysPrefix(InventoryHotkeys __instance, out bool __state)
+            {
+                __state = false;
+                try
+                {
+                    var pointer = __instance ? __instance.GetComponent<GoPointer>() : null;
+                    int slotIndex = PressedInventorySlot();
+                    if (ChartMode.Current == null)
+                    {
+                        __state = slotIndex >= 0 && pointer && pointer.GetHeldItem() == null && OpenModifierDown();
+                        return true;
+                    }
+                    if (slotIndex < 0) return false;
+                    if (UnityEngine.Time.timeScale <= 0f || ChartMode.JustOpened || ChartMode.Ui?.FocusedField != null || ChartMode.Ui?.FileMode != null)
+                        return false;
+                    if (!QuickMap.IsHeldOpenChart(pointer)) return false;
+                    var slots = GPButtonInventorySlot.inventorySlots;
+                    if (slots == null || slotIndex >= slots.Length || !slots[slotIndex] || slots[slotIndex].currentItem)
+                        return false; // target slot is full: keep the chart open
+                    ChartMode.Close();
+                    return true;
+                }
+                catch (Exception error) { Log.LogError(error); return ChartMode.Current == null; }
+            }
+
+            internal static void InventoryHotkeysPostfix(InventoryHotkeys __instance, bool __state) => Guard(() =>
+            {
+                if (!__state) return;
+                if (ChartMode.Current != null || UnityEngine.Time.timeScale <= 0f || GameState.inCursorMenu || GameState.sleeping || GameState.inBed != null || BoatCamera.on)
+                    return;
+                var pointer = __instance ? __instance.GetComponent<GoPointer>() : null;
+                var held = pointer ? pointer.GetHeldItem() : null;
+                if (held) QuickMap.TryOpenHeldChart(held);
+            });
+
+            private static bool OpenModifierDown()
+            {
+                switch (InventoryOpenModifier?.Value)
+                {
+                    case "Ctrl":
+                        return UnityEngine.Input.GetKey(UnityEngine.KeyCode.LeftControl)
+                            || UnityEngine.Input.GetKey(UnityEngine.KeyCode.RightControl);
+                    case "Alt":
+                        return UnityEngine.Input.GetKey(UnityEngine.KeyCode.LeftAlt)
+                            || UnityEngine.Input.GetKey(UnityEngine.KeyCode.RightAlt);
+                    default:
+                        return UnityEngine.Input.GetKey(UnityEngine.KeyCode.LeftShift)
+                            || UnityEngine.Input.GetKey(UnityEngine.KeyCode.RightShift);
+                }
+            }
+
+            private static int PressedInventorySlot()
+            {
+                if (UnityEngine.Input.GetKeyDown(UnityEngine.KeyCode.Alpha1)) return 0;
+                if (UnityEngine.Input.GetKeyDown(UnityEngine.KeyCode.Alpha2)) return 1;
+                if (UnityEngine.Input.GetKeyDown(UnityEngine.KeyCode.Alpha3)) return 2;
+                if (UnityEngine.Input.GetKeyDown(UnityEngine.KeyCode.Alpha4)) return 3;
+                if (UnityEngine.Input.GetKeyDown(UnityEngine.KeyCode.Alpha5)) return 4;
+                return -1;
+            }
 
             internal static void FoldableLoadPostfix(ShipItemFoldable __instance) => Guard(() => GameChart.Attach(__instance));
 

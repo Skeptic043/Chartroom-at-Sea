@@ -17,6 +17,8 @@ namespace ChartroomAtSea
         public static ChartUiState Ui { get; private set; }
         /// <summary>True while the player is actively dragging a freehand stroke on the parchment.</summary>
         public static bool IsDrawingStroke => Current != null && Ui != null && Ui.Draft != null;
+        /// <summary>True immediately after opening so the opening key press does not close it again.</summary>
+        public static bool JustOpened => Current != null && instance && Time.unscaledTime - instance.openedAt < 0.25f;
 
         private const float FieldOfView = 40f;
         private const float DragThreshold = 6f; // sheet pixels before a press becomes a drag
@@ -34,6 +36,12 @@ namespace ChartroomAtSea
         private bool mapPointerWasActive;
         private bool reportedReshown;
         private float openedAt;
+        private const float EnterDuration = 0.22f;
+        private bool hasEnterPose;
+        private float enterElapsed;
+        private Vector3 enterPos;
+        private Quaternion enterRot;
+        private float enterFov;
         private static int closedFrame = -1;
 
         private enum Drag { None, Pan, Move, Marquee, Measure, Area, Search, Wind, Resize, Draw, ArtSize, ArtRotate, Opacity, Thickness, ClimateDay }
@@ -141,6 +149,16 @@ namespace ChartroomAtSea
             savedLocalRotation = cam.transform.localRotation;
             savedFov = cam.fieldOfView;
             cam.fieldOfView = FieldOfView;
+            var mainCam = Camera.main;
+            if (mainCam)
+            {
+                hasEnterPose = true;
+                enterElapsed = 0f;
+                enterPos = mainCam.transform.position;
+                enterRot = mainCam.transform.rotation;
+                enterFov = mainCam.fieldOfView;
+            }
+            else hasEnterPose = false;
             Frame();
             cam.enabled = true;
             Refs.SetPlayerControl(false);
@@ -255,8 +273,23 @@ namespace ChartroomAtSea
             int limit = Mathf.Clamp(Mathf.FloorToInt(pixels / 60f), 9, 26);
             if (Ui.MenuRowLimit != limit) { Ui.MenuRowLimit = limit; dirty = true; }
             // The quad faces its -Z side, so the camera sits on that side looking along +Z.
-            cam.transform.position = surface.position - surface.forward * distance;
-            cam.transform.rotation = Quaternion.LookRotation(surface.forward, surface.up);
+            Vector3 targetPos = surface.position - surface.forward * distance;
+            Quaternion targetRot = Quaternion.LookRotation(surface.forward, surface.up);
+            if (hasEnterPose && enterElapsed < EnterDuration)
+            {
+                float u = Mathf.Clamp01(enterElapsed / EnterDuration);
+                float ease = 1f - (1f - u) * (1f - u) * (1f - u);
+                cam.transform.position = Vector3.Lerp(enterPos, targetPos, ease);
+                cam.transform.rotation = Quaternion.Slerp(enterRot, targetRot, ease);
+                cam.fieldOfView = Mathf.Lerp(enterFov, FieldOfView, ease);
+            }
+            else
+            {
+                hasEnterPose = false;
+                cam.transform.position = targetPos;
+                cam.transform.rotation = targetRot;
+                cam.fieldOfView = FieldOfView;
+            }
         }
 
         private void LateUpdate()
@@ -273,6 +306,7 @@ namespace ChartroomAtSea
                 MouseLook.ToggleMouseLookAndCursor(false);
             }
             HideWalkingAids();
+            if (hasEnterPose) enterElapsed += Time.unscaledDeltaTime;
             Frame(); // the boat moves; the camera rides along with the paper
 
             var chart = Current.Chart;

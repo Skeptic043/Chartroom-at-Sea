@@ -174,6 +174,7 @@ namespace ChartroomAtSea
     internal static class SheetLayout
     {
         public static bool HideCoordinates;
+        public static string InventoryOpenModifier = "Shift";
         public static bool HideTimeReadouts;
         public static bool HideDistances;
 
@@ -1910,6 +1911,8 @@ namespace ChartroomAtSea
             {
                 ("E (default)", "Open or put down the chart"),
                 ("Escape", "Step back (field, menu, overlay, tool, close)"),
+                (InventoryOpenModifier + " + 1-5", "Open chart from inventory (modifier in config)"),
+                ("1-5 (held open)", "Close and stow chart in an empty slot"),
                 ("Left / Middle drag", "Pan the chart (middle-click always pans)"),
                 ("Scroll wheel", "Zoom in/out"),
                 ("Right click", "Quick tool (measure by default, adjustable in config)"),

@@ -57,7 +57,9 @@ Settings are in `BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg` afte
 
 | Setting | Default | Options |
 | --- | --- | --- |
-| `Chart key` | `E` | Opens and closes the chart, whether it is in your hands or lying unrolled |
+| `Chart key` | `E` | Opens and closes the chart, whether it is in your hands or lying unrolled (`Shift + 1-5` pulls an inventory chart straight into chart mode, and `1-5` closes and stows a held open chart in an empty slot outside text fields) |
+| `Inventory open modifier` | `Shift` | Under `Controls`, modifier key held with `1-5` to open an inventory chart straight into chart mode: `Shift`, `Ctrl` or `Alt` (matches left or right key) |
+| `Inventory open includes game charts` | Off | Under `Controls`, lets the inventory open modifier + `1-5` also open vanilla game charts and [Climate mod](https://github.com/bryon82/SailwindClimate) wind charts |
 | `Right click tool` | `Measure` | The chart tool right click uses: `Measure`, `Add location`, `Select & pan`, `Add note`, `Encounter`, `Plot route`, `Rough area`, `Search area` or `Add wind` |
 | `Show prompt when locked` | On | Shows the prompt and highlight on a chart locked with a hammer |
 | `Compass points` | `16` | Under `Tools`, choose 8, 16 or 32 directions for `Search area` to snap to |
@@ -73,6 +75,8 @@ Settings are in `BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg` afte
 | `Text and ink color` | Dark ink | Color of chart text and general ink |
 | `Grid color` | Dark slate | Color of latitude and longitude grid lines |
 | `Panel color` | Warm parchment | Tints the panels, popout menus and overlays |
+| `Chart background` | `Paper` | Background texture for sea charts: `Aestrin`, `Al'Ankh`, `Emerald`, `Lagoon` or `Paper` (reuses Sailwind's own map washes locally) |
+| `Parchment color` | White | Tints the sea chart paper, ocean background and open-chart panel fills (darken to reduce glare) |
 | `Route line color` | Dark gray | Color of plotted and saved routes |
 | `Wind arrow color` | Teal | Color of placed wind arrows |
 | `Encounter color` | Dark brown | Color of encounter icons |

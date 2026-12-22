@@ -25,6 +25,7 @@ namespace ChartroomAtSea
         private RenderTexture texture;
         private Material material;
         private Material depth;
+        private Transform oceanQuad;
         private Vector3 normalScale;
         private Vector3 normalPosition;
         private cakeslice.Outline outlineComponent;
@@ -37,8 +38,11 @@ namespace ChartroomAtSea
         public int ItemId => saveable ? saveable.instanceId : 0;
         public bool Alive => this;
 
-        public void Spread(bool open) =>
+        public void Spread(bool open)
+        {
             ChartRenderer.Widen(ref texture, material, Surface, normalScale * size, normalPosition * size, open);
+            UpdateBackground();
+        }
 
         /// <summary>
         /// Sizes the paper: how it looks, its click box, its physics box and the chart sheet on it, all from the
@@ -94,6 +98,8 @@ namespace ChartroomAtSea
                 copy.sharedMaterials = own.sharedMaterials;
                 copy.shadowCastingMode = own.shadowCastingMode;
                 copy.receiveShadows = own.receiveShadows;
+                copy.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Simple;
+                copy.probeAnchor = DarkProbe();
             }
             if (paper)
             {
@@ -102,6 +108,7 @@ namespace ChartroomAtSea
                 paper.GetComponent<MeshFilter>().sharedMesh = filter.sharedMesh;
             }
             own.enabled = size == 1f;
+            UpdateBackground();
             // The look highlight draws whichever renderer the outline names.
             if (!outlineComponent) outlineComponent = GetComponent<cakeslice.Outline>();
             if (outlineComponent) outlineComponent.meshRenderer = size == 1f ? (Renderer)own : paper.GetComponent<MeshRenderer>();
@@ -127,6 +134,14 @@ namespace ChartroomAtSea
             SetRolled(Rolled);
             if (Surface && !texture)
             {
+                var own = GetComponent<MeshRenderer>();
+                var originalPaperMat = own ? own.sharedMaterial : null;
+                if (own && originalPaperMat)
+                {
+                    own.sharedMaterial = PaperTheme.GetPaperMaterial(originalPaperMat);
+                    own.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Simple;
+                    own.probeAnchor = DarkProbe();
+                }
                 texture = ChartRenderer.CreateTexture();
                 normalScale = Surface.localScale;
                 normalPosition = Surface.localPosition;
@@ -134,6 +149,21 @@ namespace ChartroomAtSea
                 material = InkMaterial(renderer.sharedMaterial, texture);
                 depth = AddDepth(Surface, renderer.sharedMaterial, texture);
                 renderer.sharedMaterial = material;
+                if (!oceanQuad && originalPaperMat)
+                {
+                    var bg = new GameObject("chart background") { layer = gameObject.layer };
+                    bg.transform.SetParent(transform, false);
+                    bg.transform.localRotation = Quaternion.identity;
+                    bg.AddComponent<MeshFilter>().sharedMesh = Surface.GetComponent<MeshFilter>().sharedMesh;
+                    var bgRenderer = bg.AddComponent<MeshRenderer>();
+                    bgRenderer.sharedMaterial = PaperTheme.GetOceanMaterial(originalPaperMat);
+                    bgRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    bgRenderer.receiveShadows = true;
+                    bgRenderer.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Simple;
+                    bgRenderer.probeAnchor = DarkProbe();
+                    oceanQuad = bg.transform;
+                }
+                UpdateBackground();
             }
             Redraw();
         }
@@ -252,6 +282,33 @@ namespace ChartroomAtSea
             amount = rolled ? 1f : 0f;
             ShowPaper();
             if (Surface) Surface.gameObject.SetActive(!rolled);
+            UpdateBackground();
+        }
+
+        internal void UpdateBackground()
+        {
+            if (!oceanQuad) return;
+            // Closed: span the flat sheet inside the torn rim using the feathered-edge ocean texture.
+            // Open: hide the backing quad so ChartRenderer draws the crisp ocean clipped to the exact Map viewport.
+            bool show = !Rolled && !ReferenceEquals(ChartMode.Current, this) && PaperTheme.HasBackground;
+            oceanQuad.localPosition = normalPosition * size + new Vector3(0f, 0f, 0.0006f * size);
+            oceanQuad.localScale = normalScale * size;
+            oceanQuad.gameObject.SetActive(show);
+        }
+
+        internal bool CanQuickOpen => sold && Surface && Chart != null;
+
+        internal void UnrollIfNeeded()
+        {
+            if (Rolled) SetRolled(false);
+        }
+
+        internal bool OpenFromQuickMap()
+        {
+            if (!CanQuickOpen) return false;
+            UnrollIfNeeded();
+            ChartMode.Open(this);
+            return ReferenceEquals(ChartMode.Current, this);
         }
 
         public override void ExtraLateUpdate()

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.9.11
+
+### New
+- Added a configurable modifier + `1-5` shortcut (`Shift` by default) to withdraw a chart straight into chart mode (thanks Dixit on Discord for the suggestion)
+- Pressing an inventory key with an empty inventory slot while a chart is open stows the chart
+- Added `Inventory open includes game charts` (off by default) to include vanilla and [Climate mod](https://github.com/bryon82/SailwindClimate) charts
+- Added `Chart background` (`Aestrin`, `Al'Ankh`, `Emerald`, `Lagoon` and `Paper`) and `Parchment color` (thanks Dixit and Vivi001 on Discord for the suggestions)
+- Sea charts now hook into [RadRefinements](https://github.com/bryon82/SailwindRadRefinements)' quick map key
+
+### Changed
+- Opening a chart now eases the camera smoothly into place instead of snapping
+- `Follow live` loads long recordings faster
+- Removed the unused opacity slider from `Panel color`
+
+### Fixed
+- Fixed the mod reporting its version as `0.9.0`
+
 ## 0.9.2
 
 ### New

@@ -85,7 +85,16 @@ namespace ChartroomAtSea
                 ? new Vector3(normalScale.x * width / SheetLayout.NormalWidth, normalScale.y, normalScale.z)
                 : closedScale.Value;
             // Open, it stands just off the paper, clear of the curled edges, which would otherwise cut through it.
-            surface.localPosition = open ? normalPosition - surface.parent.InverseTransformVector(surface.forward * OpenLift) : normalPosition;
+            // Use a clamped local lift so a transient inventory scale can never distort the offset.
+            if (open)
+            {
+                float parentZ = surface.parent ? Mathf.Max(0.25f, Mathf.Abs(surface.parent.lossyScale.z)) : 1f;
+                surface.localPosition = new Vector3(normalPosition.x, normalPosition.y, normalPosition.z - OpenLift / parentZ);
+            }
+            else
+            {
+                surface.localPosition = normalPosition;
+            }
         }
 
         private static bool exporting;
@@ -116,6 +125,8 @@ namespace ChartroomAtSea
             // Closed, a game chart's own picture is its map, so only an open chart or an export draws the print and
             // the map layers under the markings.
             bool baseMap = !strokesOnly && (chart.Print == null || ui != null || exporting);
+            // Open sea charts draw their ocean background here so MapLayer viewport clipping keeps it inside the grid.
+            DrawOceanBackground(!strokesOnly && chart.Print == null && ui != null ? PaperTheme.ActiveOceanTexture : null, map);
             DrawPrint(baseMap ? chart.Print : null, chart, map);
             if (baseMap && chart.Layer("grid")) DrawGrid(fills, chart, map);
             if (baseMap && ChartMap.Enabled && chart.Layer("tradeWinds"))
@@ -244,8 +255,34 @@ namespace ChartroomAtSea
 
         /// <summary>The pictures of the game's printed charts, by print, from the chart items themselves.</summary>
         internal static readonly Dictionary<string, Texture> Prints = new Dictionary<string, Texture>();
-        private static GameObject printQuad;
-        private static Material printMaterial;
+        private static GameObject printQuad, oceanBgQuad;
+        private static Material printMaterial, oceanBgMaterial;
+
+        private static void DrawOceanBackground(Texture tile, SheetRect map)
+        {
+            if (!tile)
+            {
+                if (oceanBgQuad) oceanBgQuad.SetActive(false);
+                return;
+            }
+            if (!oceanBgQuad)
+            {
+                oceanBgQuad = new GameObject("chart ocean background") { layer = MapLayer };
+                oceanBgQuad.transform.SetParent(stage.transform, false);
+                var mesh = new Mesh { name = "chart ocean background" };
+                mesh.vertices = new[] { new Vector3(-.5f, -.5f), new Vector3(.5f, -.5f), new Vector3(.5f, .5f), new Vector3(-.5f, .5f) };
+                mesh.uv = new[] { new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1) };
+                mesh.triangles = new[] { 0, 2, 1, 0, 3, 2 };
+                oceanBgQuad.AddComponent<MeshFilter>().sharedMesh = mesh;
+                oceanBgMaterial = new Material(Shader.Find("Sprites/Default"));
+                oceanBgQuad.AddComponent<MeshRenderer>().sharedMaterial = oceanBgMaterial;
+            }
+            oceanBgMaterial.mainTexture = tile;
+            oceanBgMaterial.color = PaperTheme.ParchmentTintOpaque;
+            oceanBgQuad.transform.localPosition = new Vector3(map.CenterX, map.CenterY, MapDepth + 0.95f);
+            oceanBgQuad.transform.localScale = new Vector3(map.W, map.H, 1f);
+            oceanBgQuad.SetActive(true);
+        }
 
         /// <summary>A game chart's own print under everything else, where its lat/lon frame puts it.</summary>
         private static void DrawPrint(PrintedMap print, ChartData chart, SheetRect map)
@@ -1546,6 +1583,7 @@ namespace ChartroomAtSea
         public static readonly Color DefaultInk = new Color32(12, 8, 4, 255);
         public static readonly Color DefaultGrid = new Color32(26, 32, 44, 215);
         public static readonly Color DefaultPanel = new Color32(172, 140, 124, 252);
+        public static readonly Color DefaultParchment = UnityEngine.Color.white;
         // Routes, winds and encounters each have their own ink, so the black writing over them stays readable.
         // Vertex colours show lighter on the sheet than these values (see Ink.ChartPaper).
         public static readonly Color DefaultRoute = new Color32(60, 58, 55, 255);
@@ -1562,6 +1600,7 @@ namespace ChartroomAtSea
         public static Color InkColor = DefaultInk;
         public static Color GridColor = DefaultGrid;
         public static Color PanelColor = DefaultPanel;
+        public static Color ParchmentColor = DefaultParchment;
         public static Color RouteColor = DefaultRoute;
         public static Color WindColor = DefaultWind;
         public static Color EncounterColor = DefaultEncounter;
@@ -1598,8 +1637,8 @@ namespace ChartroomAtSea
                 case Ink.LandEdge: return new Color(InkColor.r, InkColor.g, InkColor.b, 240f / 255f);
                 case Ink.Town: return new Color32(92, 66, 38, 200);
                 case Ink.Rock: return new Color32(70, 64, 56, 190);
-                case Ink.Halo: return new Color32(222, 204, 166, 225);
-                case Ink.Paper: return new Color32(226, 210, 172, 250);
+                case Ink.Halo: return TintPaper(new Color32(222, 204, 166, 225));
+                case Ink.Paper: return TintPaper(new Color32(226, 210, 172, 250));
                 // Behind map labels: a thin, half-clear wash of parchment, enough to lift a label off a line without
                 // drawing a pale outline around it.
                 // Unavailable choices: the dark ink, mostly clear, so they read as greyed out.
@@ -1613,17 +1652,20 @@ namespace ChartroomAtSea
                 case Ink.ChartPaper:
                 {
                     var wash = new Color(PanelColor.r * 0.52f, PanelColor.g * 0.47f, PanelColor.b * 0.31f);
-                    var paper = UnityEngine.Color.Lerp(new Color32(222, 176, 161, 255), wash, 34f / 255f);
+                    var paper = TintPaper(UnityEngine.Color.Lerp(new Color32(222, 176, 161, 255), wash, 34f / 255f));
                     paper.a = 1f;
                     return QualitySettings.activeColorSpace == ColorSpace.Linear ? paper.linear : paper;
                 }
-                case Ink.LabelHalo: return new Color32(214, 196, 158, 120);
+                case Ink.LabelHalo: return TintPaper(new Color32(214, 196, 158, 120));
                 case Ink.NoteRed: return new Color32(214, 104, 84, 252);
                 case Ink.NoteBlue: return new Color32(104, 140, 214, 252);
                 case Ink.NoteGreen: return new Color32(116, 178, 92, 252);
                 default: return UnityEngine.Color.magenta;
             }
         }
+
+        private static Color TintPaper(Color baseColor) =>
+            new Color(baseColor.r * ParchmentColor.r, baseColor.g * ParchmentColor.g, baseColor.b * ParchmentColor.b, baseColor.a);
 
         /// <summary>Collects coloured triangles in draw order; later triangles paint over earlier ones.</summary>
         private sealed class MeshBuilder

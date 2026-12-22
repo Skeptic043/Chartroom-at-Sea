@@ -118,6 +118,7 @@ namespace ChartroomAtSea.Tests
             Run("realism toggles hide coordinates, time, and distance/bearing cleanly", RealismHideTogglesWork);
             Run("Map winds and Climate winds panel compute and lay out cleanly", WindsAndClimatePanelWork);
             Run("? menu, Controls card and spotlight tutorial fit and pass through clicks", QuestionMenuAndTutorialWork);
+            Run("seamless ocean blend eliminates border seams and preserves mean color", SeamlessBlendChecks);
             Run("found charts all turn up once before any comes again", FoundBagRounds);
             Run("found charts added or switched off mid-round never repeat", FoundBagChanges);
             Run("the premade found charts and found chart files read as charts", FoundChartFilesRead);
@@ -2412,6 +2413,82 @@ namespace ChartroomAtSea.Tests
             var step1 = SheetLayout.Build(chart, new ChartUiState { TutorialStep = 1 });
             var map = SheetLayout.Map(chart);
             Check(!SheetLayout.OnInterface(step1, map.CenterX, map.Y + 40), "Tutorial dim backdrop blocked map clicks");
+        }
+
+        private static void SeamlessBlendChecks()
+        {
+            const int size = 64;
+            var rgba = new byte[size * size * 4];
+            double origR = 0;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    int o = (y * size + x) * 4;
+                    // Strong diagonal gradient + wave that would produce harsh seams without blending.
+                    byte r = (byte)Math.Clamp(70 + x * 2 + y, 0, 255);
+                    byte g = (byte)Math.Clamp(110 + x + y * 2, 0, 255);
+                    byte b = (byte)Math.Clamp(140 + (int)(20 * Math.Sin(x * 0.25)) + y, 0, 255);
+                    rgba[o] = r; rgba[o + 1] = g; rgba[o + 2] = b; rgba[o + 3] = 255;
+                    origR += r;
+                }
+            }
+            origR /= size * size;
+
+            double rawH = EdgeDiff(rgba, size, horizontal: true);
+            double rawV = EdgeDiff(rgba, size, horizontal: false);
+
+            SeamlessBlend.Apply(rgba, size);
+
+            double hDiff = EdgeDiff(rgba, size, horizontal: true);
+            double vDiff = EdgeDiff(rgba, size, horizontal: false);
+            double outR = 0;
+            for (int i = 0; i < size * size; i++) outR += rgba[i * 4];
+            outR /= size * size;
+
+            Check(hDiff < rawH * 0.05 && hDiff < 4.0, "horizontal seam step too large: " + hDiff + " (raw " + rawH + ")");
+            Check(vDiff < rawV * 0.05 && vDiff < 4.0, "vertical seam step too large: " + vDiff + " (raw " + rawV + ")");
+            Check(Math.Abs(outR - origR) < 4.0, "mean red shifted too much: " + outR + " vs " + origR);
+
+            // Watercolor finish adds subtle organic variation while remaining deterministic and border-continuous.
+            var flat = new byte[size * size * 4];
+            for (int i = 0; i < size * size; i++)
+            {
+                int o = i * 4;
+                flat[o] = 74; flat[o + 1] = 122; flat[o + 2] = 156; flat[o + 3] = 255;
+            }
+            var copy = (byte[])flat.Clone();
+            SeamlessBlend.ApplyWatercolorFinish(flat, size, 194);
+            SeamlessBlend.ApplyWatercolorFinish(copy, size, 194);
+            Check(flat.SequenceEqual(copy), "watercolor finish is not deterministic");
+            int minB = 255, maxB = 0;
+            for (int i = 0; i < size * size; i++)
+            {
+                byte b = flat[i * 4 + 2];
+                if (b < minB) minB = b;
+                if (b > maxB) maxB = b;
+            }
+            Check(maxB - minB >= 12, "watercolor finish produced too little variation: " + (maxB - minB));
+            Check(EdgeDiff(flat, size, horizontal: true) < 4.0 && EdgeDiff(flat, size, horizontal: false) < 4.0, "watercolor finish broke edge continuity");
+
+            // Weathered closed cutout discards pixels outside the ragged border while keeping the center opaque.
+            var weathered = SeamlessBlend.UpscaleBilinear(flat, size, size * 2);
+            SeamlessBlend.ApplyWeatheredCutout(weathered, size * 2, 194, 210, 184, 168);
+            Check(weathered[3] == 0, "corner pixel was not cut out");
+            int bigCenter = (((size) * (size * 2)) + size) * 4;
+            Check(weathered[bigCenter + 3] == 255, "center pixel was not kept opaque");
+        }
+
+        private static double EdgeDiff(byte[] rgba, int size, bool horizontal)
+        {
+            double diff = 0;
+            for (int i = 0; i < size; i++)
+            {
+                int a = horizontal ? (i * size) * 4 : i * 4;
+                int b = horizontal ? (i * size + (size - 1)) * 4 : ((size - 1) * size + i) * 4;
+                diff += Math.Abs(rgba[a] - rgba[b]) + Math.Abs(rgba[a + 1] - rgba[b + 1]) + Math.Abs(rgba[a + 2] - rgba[b + 2]);
+            }
+            return diff / (size * 3.0);
         }
     }
 }

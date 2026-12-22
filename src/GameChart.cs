@@ -95,6 +95,26 @@ namespace ChartroomAtSea
         /// <summary>Unfolded, sold, and the setting on: the chart key can open it.</summary>
         internal bool Usable => Plugin.GameCharts.Value && item.sold && printed && printed.gameObject.activeInHierarchy && OwnPicture;
 
+        /// <summary>Sold, setting on, and recognized print (allows unfolding via the quick map key).</summary>
+        internal bool CanQuickOpen => Plugin.GameCharts.Value && item && item.sold && printed && OwnPicture;
+
+        internal void UnfoldIfNeeded()
+        {
+            if (item && item.amount > 0f) item.OnAltActivate();
+        }
+
+        internal bool OpenFromQuickMap()
+        {
+            if (!CanQuickOpen) return false;
+            UnfoldIfNeeded();
+            if (!Usable) return false;
+            EnsureSheet();
+            Surface.gameObject.SetActive(true);
+            ChartMode.Open(this);
+            if (!ReferenceEquals(ChartMode.Current, this)) { Redraw(); return false; }
+            return true;
+        }
+
         private void LateUpdate()
         {
             if (!Plugin.ChartKey.Value.IsDown() || ReferenceEquals(ChartMode.Current, this) || Time.timeScale <= 0f || GameState.inCursorMenu
