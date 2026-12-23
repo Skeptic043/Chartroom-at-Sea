@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.16
+
+### New
+- `Navigator's track` draws your Virtual Crew navigator's dead reckoning as a dashed line. Needs Voyage Recorder 0.5.3 with `Navigator fixes` on
+- Click a leg of `Navigator's track` to name or delete it
+- Added `Line outlines` (on by default), a thin black edge on lines, arrows and marks so they stand out from the paper
+- Added a `Sort` button to `Chart items` with `Oldest first`, `A to Z` and `Newest first`
+
+### Fixed
+- Fixed charts flickering in inventory slots
+- Fixed `Follow live` offering to import an earlier game's recording on a new save
+- Fixed `Follow live` turning itself off on a new save
+- Fixed recorded times sometimes showing a minute later than in desktop Chartroom
+
 ## 0.9.11
 
 ### New

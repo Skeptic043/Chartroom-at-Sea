@@ -38,6 +38,23 @@ namespace ChartroomAtSea
             return Path.Combine(Path.Combine(Application.persistentDataPath, "Voyage Recorder"), "slot" + slot + ".jsonl");
         }
 
+        /// <summary>The game being played, as Voyage Recorder names it in the save and in its log's sessions.</summary>
+        private static string CurrentGame =>
+            GameState.modData != null && GameState.modData.TryGetValue("com.skeptic043.sailwind.voyagerecorder", out string game) ? game : null;
+
+        /// <summary>Whether this save has a recording to import. A slot's log also keeps the games played in it before.</summary>
+        public static bool HasPrevious()
+        {
+            string path = ActiveLogPath();
+            return !string.IsNullOrEmpty(path) && File.Exists(path) && ChartVoyage.HasRecordingOf(Chunks(path), CurrentGame);
+        }
+
+        private static IEnumerable<string> Chunks(string path)
+        {
+            long offset = 0;
+            while (ReadCompleteLines(path, ref offset) is string chunk) yield return chunk;
+        }
+
         public static string VoyagesFolder()
         {
             string path = Path.Combine(Path.Combine(BepInEx.Paths.ConfigPath, "ChartroomAtSea"), "Voyages");
@@ -123,6 +140,8 @@ namespace ChartroomAtSea
                 if (string.IsNullOrEmpty(chunk)) break;
                 ChartVoyage.ReadVoyageRecorder(chunk, state.Carry, latestGame: true, stopAtNewGame: false);
             }
+            // A fresh save has no session in the log yet; its first one is this game's, not a new game to stop at.
+            state.Carry.Game = CurrentGame ?? state.Carry.Game;
             chart.FollowStartOffset = state.Offset;
         }
 
@@ -164,10 +183,15 @@ namespace ChartroomAtSea
                     if (!string.IsNullOrEmpty(g)) state.Carry.Game = g;
                     state.Carry.Vanilla = chart.Recording.Obj("world")?.Str("kind") == "vanilla";
                 }
+                // Loaded again after "Start from now": the chart's recording may still be of an earlier game.
+                if (state.Initialized) state.Carry.Game = CurrentGame ?? state.Carry.Game;
             }
 
             string chunk = ReadCompleteLines(path, ref state.Offset);
             if (string.IsNullOrEmpty(chunk)) return false;
+            // An import takes the log's latest game, so it has to see the whole log.
+            if (!state.Initialized)
+                while (ReadCompleteLines(path, ref state.Offset) is string more) chunk += more;
             if (chart.FollowStartOffset > 0) chart.FollowStartOffset = state.Offset;
 
             bool firstRun = !state.Initialized;

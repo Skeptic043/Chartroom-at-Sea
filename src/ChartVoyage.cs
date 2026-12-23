@@ -57,6 +57,31 @@ namespace ChartroomAtSea
         public ChartNavigatorFix Copy() => (ChartNavigatorFix)Clone();
     }
 
+    /// <summary>One leg of the Virtual Crew navigator's dead reckoning. Its place is the end of the leg; only its name can be changed.</summary>
+    internal sealed class ChartNavigatorLeg : ChartItem
+    {
+        public string Name = "", Day = "", Time = "", Navigator = "";
+        public double T, FromLat, FromLon, Heading, Knots, Hours, Error;
+
+        /// <summary>A leg from a recording or a saved chart, or null without a time and both ends.</summary>
+        public static ChartNavigatorLeg Read(Dictionary<string, object> json, double? t, string day, string time, string id = null)
+        {
+            double? fromLat = json.Num("fromLat"), fromLon = json.Num("fromLon"), lat = json.Num("lat"), lon = json.Num("lon");
+            if (!t.HasValue || !ChartVoyage.RecordedCoord(fromLat, fromLon) || !ChartVoyage.RecordedCoord(lat, lon)) return null;
+            double Measured(string key) => json.Num(key) is double value && value >= 0 ? value : 0;
+            string F4(double value) => value.ToString("F4", CultureInfo.InvariantCulture);
+            return new ChartNavigatorLeg
+            {
+                // From the recording itself, so desktop gives the same leg the same id.
+                Id = string.IsNullOrEmpty(id) ? "leg-" + F4(t.Value) + "-" + F4(lat.Value) + "-" + F4(lon.Value) : id,
+                T = t.Value, Day = day, Time = time,
+                FromLat = fromLat.Value, FromLon = fromLon.Value, Lat = lat.Value, Lon = lon.Value,
+                Heading = ChartVoyage.NormalizeDeg(json.Num("heading") ?? 0), Knots = Measured("knots"), Hours = Measured("hours"),
+                Error = Measured("error"), Navigator = ChartVoyage.Clean(json.Str("navigator"), 60), Name = ChartVoyage.Clean(json.Str("name"), 100), Locked = json.Bool("locked") ?? false
+            };
+        }
+    }
+
     /// <summary>A timed port arrival or departure from Voyage Recorder.</summary>
     internal sealed class ChartVisit
     {
@@ -143,6 +168,7 @@ namespace ChartroomAtSea
         public List<ChartNote> Notes = new List<ChartNote>();
         public List<ChartVisit> Visits = new List<ChartVisit>();
         public List<ChartNavigatorFix> Fixes = new List<ChartNavigatorFix>();
+        public List<ChartNavigatorLeg> Legs = new List<ChartNavigatorLeg>();
         public Dictionary<string, object> Session;
         public Dictionary<string, object> Climate;
         public Dictionary<string, string> Keys;
@@ -166,7 +192,7 @@ namespace ChartroomAtSea
         public static readonly string[] DefaultOnLayers =
         {
             "track", "trackLines", "trackVoyageRecorder", "trackVoyageAutomaticLocations",
-            "trackVoyageManualLocations", "trackWinds", "navigatorFixes"
+            "trackVoyageManualLocations", "trackWinds", "navigatorFixes", "navigatorTrack"
         };
 
         public static readonly string[] DefaultOffLayers = { "trackKey", "keyOverlay" };
@@ -189,7 +215,8 @@ namespace ChartroomAtSea
 
         public static string ClockText(double hours)
         {
-            int totalMinutes = (int)Math.Round(hours * 60.0);
+            // Rounded down as desktop does, so a synced item has the same time in both.
+            int totalMinutes = (int)Math.Floor(hours * 60.0 + 1e-6);
             int h = ((totalMinutes / 60) % 24 + 24) % 24;
             int m = ((totalMinutes % 60) + 60) % 60;
             return h.ToString("00", CultureInfo.InvariantCulture) + ":" + m.ToString("00", CultureInfo.InvariantCulture);
@@ -202,9 +229,9 @@ namespace ChartroomAtSea
 
         private static bool Finite(double? v) => v.HasValue && !double.IsNaN(v.Value) && !double.IsInfinity(v.Value);
         private static bool ValidCoord(double? lat, double? lon) => Finite(lat) && Finite(lon) && lat.Value >= -90 && lat.Value <= 90 && lon.Value >= -180 && lon.Value <= 180;
-        private static bool RecordedCoord(double? lat, double? lon) => Finite(lat) && Finite(lon) && lat.Value >= -90 && lat.Value <= 90 && lon.Value >= -360 && lon.Value <= 360;
+        internal static bool RecordedCoord(double? lat, double? lon) => Finite(lat) && Finite(lon) && lat.Value >= -90 && lat.Value <= 90 && lon.Value >= -360 && lon.Value <= 360;
 
-        private static string Clean(string s, int max)
+        internal static string Clean(string s, int max)
         {
             if (string.IsNullOrEmpty(s)) return "";
             s = s.Trim();
@@ -281,6 +308,7 @@ namespace ChartroomAtSea
                                 result.Notes.Clear();
                                 result.Visits.Clear();
                                 result.Fixes.Clear();
+                                result.Legs.Clear();
                             }
                         }
                         game = named;
@@ -378,6 +406,12 @@ namespace ChartroomAtSea
                                 WindSpeed = Finite(rec.Num("windSpeed")) && rec.Num("windSpeed").Value >= 0 ? rec.Num("windSpeed") : null
                             });
                         }
+                        continue;
+                    }
+                    if (type == "reckoning")
+                    {
+                        var leg = ChartNavigatorLeg.Read(rec, t, day, time);
+                        if (leg != null) result.Legs.Add(leg);
                         continue;
                     }
                     if ((type == "port" || type == "depart") && Clean(rec.Str("port"), 100).Length > 0 && t.HasValue)
@@ -497,6 +531,23 @@ namespace ChartroomAtSea
         {
             double dx = WrappedLonDelta(b.Lon - a.Lon), dy = b.Lat - a.Lat;
             return Math.Sqrt(dx * dx + dy * dy) * ChartData.MilesPerDegree;
+        }
+
+        /// <summary>Whether a slot's log, in order, holds anything of this game beyond where its recording started.</summary>
+        public static bool HasRecordingOf(IEnumerable<string> chunks, string game)
+        {
+            if (string.IsNullOrEmpty(game)) return false;
+            var carry = new VoyageCarry();
+            bool found = false;
+            foreach (string chunk in chunks)
+            {
+                string before = carry.Game;
+                var read = ReadVoyageRecorder(chunk, carry, latestGame: true);
+                if (carry.Game != before) found = false;
+                found |= read.Points.Exists(p => p.Event != "start") || read.Ports.Count + read.Landfalls.Count + read.Missions.Count
+                    + read.Notes.Count + read.Visits.Count + read.Fixes.Count + read.Legs.Count > 0;
+            }
+            return found && carry.Game == game;
         }
 
         public static bool IsBreak(ChartTrackPoint previous, ChartTrackPoint point)
@@ -854,6 +905,15 @@ namespace ChartroomAtSea
                     }
             }
 
+            // New legs of the navigator's track.
+            foreach (var leg in found.Legs)
+                if (!chart.NavigatorTrack.Exists(old => old.Id == leg.Id) && !chart.DismissedFixes.Contains(leg.Id))
+                {
+                    chart.NavigatorTrack.Add(leg);
+                    chart.ApplyToHistory(s => s.NavigatorTrack.Add((ChartNavigatorLeg)leg.Clone()));
+                    changed = true;
+                }
+
             // Discovered ports.
             foreach (var visit in found.Ports)
             {
@@ -1008,9 +1068,11 @@ namespace ChartroomAtSea
     {
         public List<ChartTrackPoint> Track = new List<ChartTrackPoint>();
         public List<ChartNavigatorFix> NavigatorFixes = new List<ChartNavigatorFix>();
+        public List<ChartNavigatorLeg> NavigatorTrack = new List<ChartNavigatorLeg>();
         public List<ChartVisit> Visits = new List<ChartVisit>();
         public List<ChartComparison> Comparisons = new List<ChartComparison>();
         public List<string> DismissedNotes = new List<string>();
+        /// <summary>Deleted navigator fixes, by key, and legs of their track, by id, so the recording doesn't bring them back.</summary>
         public List<string> DismissedFixes = new List<string>();
         public Dictionary<string, object> Recording;
         public Dictionary<string, string> RecorderKeys;
@@ -1039,13 +1101,14 @@ namespace ChartroomAtSea
             return pt;
         }
 
-        /// <summary>Clears the recorded track and navigator fixes as one undoable edit.</summary>
+        /// <summary>Clears the recorded track and the navigator's fixes and track as one undoable edit.</summary>
         public void ClearTrack()
         {
-            if (Track.Count == 0 && NavigatorFixes.Count == 0) return;
+            if (Track.Count == 0 && NavigatorFixes.Count == 0 && NavigatorTrack.Count == 0) return;
             Record();
             Track = new List<ChartTrackPoint>();
             NavigatorFixes = new List<ChartNavigatorFix>();
+            NavigatorTrack = new List<ChartNavigatorLeg>();
             Selection.RemoveAll(id => !Exists(id));
         }
 
@@ -1173,6 +1236,17 @@ namespace ChartroomAtSea
                 if (f.WindSpeed.HasValue) item["windSpeed"] = f.WindSpeed.Value;
                 return (object)item;
             });
+            json["navigatorTrack"] = NavigatorTrack.ConvertAll(leg =>
+            {
+                var item = leg.Extra != null ? new Dictionary<string, object>(leg.Extra) : new Dictionary<string, object>();
+                item["id"] = leg.Id; item["t"] = leg.T; item["day"] = leg.Day; item["time"] = leg.Time;
+                item["fromLat"] = leg.FromLat; item["fromLon"] = leg.FromLon; item["lat"] = leg.Lat; item["lon"] = leg.Lon;
+                item["heading"] = leg.Heading; item["knots"] = leg.Knots; item["hours"] = leg.Hours; item["error"] = leg.Error;
+                if (leg.Navigator.Length > 0) item["navigator"] = leg.Navigator;
+                if (leg.Name.Length > 0) item["name"] = leg.Name;
+                if (leg.Locked) item["locked"] = true;
+                return (object)item;
+            });
             json["visits"] = Visits.ConvertAll(v =>
             {
                 var item = new Dictionary<string, object> { ["kind"] = v.Kind, ["port"] = v.Port, ["island"] = v.Island, ["t"] = v.T };
@@ -1286,6 +1360,15 @@ namespace ChartroomAtSea
                     WindFrom = f.Num("windFrom"), WindKnots = f.Num("windKnots"), WindSpeed = f.Num("windSpeed"),
                     Extra = Rest(f, "id", "lat", "lon", "t", "utc", "day", "time", "source", "tool", "navigator", "sky", "error", "showLabel", "hidden", "boat", "course", "knots", "windFrom", "windKnots", "windSpeed")
                 });
+            }
+
+            foreach (var entry in json.Arr("navigatorTrack") ?? new List<object>())
+            {
+                if (!(entry is Dictionary<string, object> f)) continue;
+                var leg = ChartNavigatorLeg.Read(f, f.Num("t"), Text(f, "day", 30), Text(f, "time", 30), f.Str("id"));
+                if (leg == null || !ids.Add(leg.Id)) continue;
+                leg.Extra = Rest(f, "id", "t", "day", "time", "fromLat", "fromLon", "lat", "lon", "heading", "knots", "hours", "error", "navigator", "name", "locked");
+                NavigatorTrack.Add(leg);
             }
 
             foreach (var entry in json.Arr("visits") ?? new List<object>())

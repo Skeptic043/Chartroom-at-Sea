@@ -16,7 +16,7 @@ namespace ChartroomAtSea
     {
         public const string Guid = "com.skeptic043.sailwind.chartroomatsea";
         public const string Name = "Chartroom at Sea";
-        public const string Version = "0.9.11";
+        public const string Version = "0.9.16";
 
         internal static ManualLogSource Log;
         internal static Plugin Instance;
@@ -39,6 +39,7 @@ namespace ChartroomAtSea
         internal static ConfigEntry<int> SearchPoints;
         internal static ConfigEntry<string> FavouriteBrushes;
         internal static ConfigEntry<string> CollapsedItemGroups;
+        internal static ConfigEntry<string> ItemSort;
         internal static ConfigEntry<string> PictureFolders;
         /// <summary>Shows the Map menu, whose layers reveal where things really are. Off by default.</summary>
         internal static ConfigEntry<bool> MapMenu;
@@ -152,6 +153,14 @@ namespace ChartroomAtSea
                 if (ChartMode.Ui != null) ChartMode.Ui.CollapsedGroups = ReadItemGroups();
                 RedrawAllParchments();
             };
+            ItemSort = Config.Bind("Tools", "Sort chart items", SheetLayout.SortOldest,
+                new ConfigDescription("Order of the items within each group of Chart items. The Sort button on the chart changes this too.",
+                    new AcceptableValueList<string>(SheetLayout.ItemSorts)));
+            ItemSort.SettingChanged += (_, __) =>
+            {
+                if (ChartMode.Ui != null) ChartMode.Ui.ItemsSort = ItemSort.Value;
+                RedrawAllParchments();
+            };
             var recent = Config.Bind("Tools", "Navigator fixes per tool", 0,
                 new ConfigDescription("CREW MOD ONLY: Show only the latest readings from each instrument. Zero shows all readings.", new AcceptableValueRange<int>(0, 50)));
             ChartData.RecentFixLimit = recent.Value;
@@ -160,6 +169,10 @@ namespace ChartroomAtSea
                 new ConfigDescription("Number of compass points Search area snaps to.", new AcceptableValueList<int>(8, 16, 32)));
             PictureFolders = Config.Bind("Artwork", "Picture folders", "",
                 "Folders to choose artwork from, separated by |. Subfolders are included. PNG, JPEG, GIF and BMP are supported everywhere; WebP is supported on Windows. Example: D:\\Art | E:\\Sailwind\\Charts");
+            var outlines = Config.Bind("Chart", "Line outlines", true,
+                "Gives lines, arrows and marks drawn on the chart a thin black outline so they stand out from the paper.");
+            ChartRenderer.LineOutlines = outlines.Value;
+            outlines.SettingChanged += (_, __) => { ChartRenderer.LineOutlines = outlines.Value; RedrawAllParchments(); };
             GameCharts = Config.Bind("Chart", "Tools on game charts", true,
                 new ConfigDescription("Lets the chart key open vanilla game charts for custom charting", null, new ConfigurationManagerAttributes { Order = 101 }));
             GameCharts.SettingChanged += (_, __) =>
@@ -214,7 +227,7 @@ namespace ChartroomAtSea
                     "Color of recorded wind arrows in the middle of " + season.ToLowerInvariant() + ". Colors blend between seasons.",
                     c => ChartRenderer.SeasonalWind[index] = c, order: 40 - index);
             }
-            NavigatorFixColor = BindColor("Chart", "Navigator fix color", ChartRenderer.DefaultNavigatorFix, "CREW MOD ONLY: Color of Voyage Recorder navigator fixes.", c => ChartRenderer.NavigatorFixColor = c, order: 36);
+            NavigatorFixColor = BindColor("Chart", "Navigator fix color", ChartRenderer.DefaultNavigatorFix, "CREW MOD ONLY: Color of Voyage Recorder navigator fixes and the navigator's track.", c => ChartRenderer.NavigatorFixColor = c, order: 36);
             GameWorld.Install();
             ChartShops.Install();
             VoyageFollower.Install(gameObject);
@@ -266,6 +279,7 @@ namespace ChartroomAtSea
                 Log.LogError("InventoryHotkeys.Update was not found, so part of Chartroom at Sea will not work.");
             Patch(harmony, typeof(GoPointer), "DoRaycast", nameof(Patches.DoRaycastPostfix), prefix: false);
             Patch(harmony, typeof(GoPointerTargeter), "DisplayTargeter", nameof(Patches.DisplayTargeterPostfix), prefix: false);
+            Patch(harmony, typeof(ItemRigidbody), "LateUpdate", nameof(Patches.ItemLateUpdatePostfix), prefix: false);
             Patch(harmony, typeof(LookUI), "ShowLookText", nameof(Patches.ShowLookTextPostfix), prefix: false);
             Patch(harmony, typeof(ShipItemFoldable), "OnLoad", nameof(Patches.FoldableLoadPostfix), prefix: false);
             Patch(harmony, typeof(ShipItem), "UpdateLookText", nameof(Patches.UpdateLookTextPostfix), prefix: false);
@@ -529,6 +543,12 @@ namespace ChartroomAtSea
             internal static void UpdateLookTextPostfix(ShipItem __instance) => Guard(() => GameChart.UpdateLookText(__instance));
 
             internal static void DoRaycastPostfix(GoPointer __instance) => Guard(() => ChartParchment.TargetLocked(__instance));
+
+            // Runs for every item every frame, so it is left out of Guard and its allocation.
+            internal static void ItemLateUpdatePostfix(ItemRigidbody __instance)
+            {
+                if (__instance.GetShipItem() is ChartParchment parchment) parchment.StandOffSlot(__instance);
+            }
 
             internal static void DisplayTargeterPostfix(GoPointerTargeter __instance) => Guard(() => ChartParchment.SizePreview(__instance));
 

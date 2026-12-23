@@ -98,6 +98,10 @@ namespace ChartroomAtSea.Tests
             Run("long notes wrap quickly and every line fits", LongTextWraps);
             Run("the Map menu draws the game's islands where this game has them", MapIslands);
             Run("Voyage Recorder log lines update track, discoveries, notes, fixes and dismissals", VoyageRecorderIntegration);
+            Run("the navigator's track is read, synced, hidden and cleared", NavigatorTrack);
+            Run("a leg of the navigator's track can be picked, named and deleted", NavigatorLegEditing);
+            Run("chart items sort within their groups", ItemSorting);
+            Run("only this save's own recording is offered for import", PreviousRecording);
             Run("mission miles follow the game clock, as TimeScale sets it", MissionMilesFollowClock);
             Run("a game chart lines up with its paper closed and shows its whole print open", GameChartView);
             Run("an open chart widens so its panels sit beside a square map", WideOpenSheet);
@@ -1696,6 +1700,139 @@ namespace ChartroomAtSea.Tests
             // New game in the same slot stops incremental following.
             var nextGame = ChartVoyage.ReadVoyageRecorder("{\"type\":\"session\",\"day\":1,\"hour\":6,\"game\":\"newgame999\"}", carry, latestGame: false, stopAtNewGame: true);
             Check(nextGame.StoppedAtNewGame, "new game did not stop following");
+        }
+
+        private static void NavigatorTrack()
+        {
+            string Leg(double hour, string from, string to) => "{\"type\":\"reckoning\",\"day\":4,\"hour\":" + hour.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                ",\"source\":\"virtualcrew\",\"navigator\":\"Sam\"," + from + to + ",\"heading\":45,\"knots\":5.2,\"hours\":1.5,\"error\":0.8}";
+            string log = string.Join("\n", new[]
+            {
+                "{\"type\":\"session\",\"day\":4,\"hour\":6,\"game\":\"g\"}",
+                Leg(12.4958, "\"fromLat\":31,\"fromLon\":-2.25,", "\"lat\":31.05,\"lon\":-2.2"),
+                Leg(14, "\"fromLat\":31.05,\"fromLon\":-2.2,", "\"lat\":31.1,\"lon\":-2.15"),
+                Leg(15, "", "\"lat\":31.2,\"lon\":-2.1")
+            });
+            VoyageReadResult Read() => ChartVoyage.ReadVoyageRecorder(log, new VoyageCarry(), latestGame: true);
+            var chart = new ChartData { FollowLive = true };
+            chart.AddLocation(1, 2);
+            chart.Layers["navigatorTrack"] = false;
+            Check(ChartVoyage.ApplyToChart(chart, Read(), firstRun: true), "legs did not apply");
+            ChartVoyage.ApplyToChart(chart, Read(), firstRun: true);
+            Check(chart.NavigatorTrack.Count == 2 && chart.Track.Count == 0 && chart.NavigatorFixes.Count == 0 && chart.DrPositions.Count == 0,
+                "legs missing, repeated, incomplete or mixed with the player's");
+            Check(!chart.Layer("navigatorTrack"), "a new leg showed a layer the player hid");
+            Check(chart.HasItems, "a chart with only legs can't be fitted or cleared");
+
+            // Desktop gives the leg this id and these fields, so both reading one recording chart it once.
+            var item = (Dictionary<string, object>)chart.ToJson().Arr("navigatorTrack")[0];
+            Check(item.Str("id") == "leg-108.4958-31.0500--2.2000", "leg id differs from desktop: " + item.Str("id"));
+            Check(string.Join(",", item.Keys.OrderBy(k => k, StringComparer.Ordinal)) == "day,error,fromLat,fromLon,heading,hours,id,knots,lat,lon,navigator,t,time" &&
+                item.Str("time") == "12:29" && item.Str("day") == "4", "leg fields differ from desktop");
+
+            Check(chart.Undo() && chart.NavigatorTrack.Count == 2, "undo erased live legs");
+            Check(ChartData.FromJson(chart.ToJson()).NavigatorTrack.Count == 2, "legs lost on reload");
+
+            // Synced as desktop's own list, and kept when an older desktop's copy has no such list.
+            var ops = ChartSync.Diff(ChartSync.CreateShadow(new ChartData()), "game:1", chart).OfType<Dictionary<string, object>>();
+            Check(ops.Count(op => op.Str("op") == "put" && op.Str("list") == "navigatorTrack") == 2, "legs not synced");
+            var older = chart.ToJson();
+            older.Remove("navigatorTrack");
+            Check(ChartSync.TakeDesktopCopy(chart, older) != null && chart.NavigatorTrack.Count == 2, "an older desktop's copy was refused or dropped the legs");
+
+            var menu = SheetLayout.Build(chart, new ChartUiState { OpenMenu = "Voyage" });
+            Check(menu.Any(e => e.Action == "layer:navigatorTrack") && menu.Any(e => e.Action == "voyage-clear"), "Voyage menu can't hide or clear the navigator's track");
+            chart.ClearTrack();
+            Check(chart.NavigatorTrack.Count == 0 && chart.Undo() && chart.NavigatorTrack.Count == 2, "clear track or its undo missed the legs");
+
+            Check(VoyageTransfer.Read(log).Legs.Count == 2, "a recording with only legs can't be imported");
+        }
+
+        private static void NavigatorLegEditing()
+        {
+            ChartNavigatorLeg Leg(double t, double from, double to) => new ChartNavigatorLeg { Id = "leg-" + t, T = t, Day = "4", Time = "12:00", FromLat = from, FromLon = 0, Lat = to, Lon = 0, Heading = 0, Knots = 5, Hours = 2 };
+            var chart = new ChartData { ViewLat = 1, ViewLon = 0, Zoom = 200 };
+            chart.NavigatorTrack.Add(Leg(108, 0, 1));
+            chart.NavigatorTrack.Add(Leg(110, 1, 2));
+            var map = SheetLayout.Map(chart);
+            chart.ToSheet(map, 0, 0.4, out double x, out double y);
+            var hit = chart.HitList(map, x, y);
+            Check(hit.Count == 1 && hit[0].Id == "leg-108" && hit[0].Passive, "a leg can't be clicked along its length, or drags");
+            chart.Layers["navigatorTrack"] = false;
+            Check(chart.HitList(map, x, y).Count == 0, "a hidden leg can be clicked");
+            chart.Layers["navigatorTrack"] = true;
+
+            // A box around marks leaves the legs beside them alone, so the tools for those marks still show.
+            chart.Track.Add(new ChartTrackPoint { Id = "tp", Lat = 0.6, Lon = 0, Source = "voyage" });
+            Check(string.Join(",", chart.ItemsIn(map, map.X, map.Y, map.Right, map.Top).Select(i => i.Id)) == "tp", "a box picked up the navigator's track");
+            chart.Track.Clear();
+
+            chart.Select("leg-108", false);
+            var ui = new ChartUiState();
+            Check(SheetLayout.Build(chart, ui).Any(e => e.Action == "field:name") && SheetLayout.Build(chart, ui).Any(e => e.Action == "delete"), "a leg has no name box or Delete");
+            Check(string.Join("|", SheetLayout.ItemRows(chart, ui).Where(r => r.Id != null).Select(r => r.Text)) == "Leg · D-4 12:00|Leg · D-4 12:00", "unnamed legs are not listed by their time");
+            double lat = ((ChartNavigatorLeg)chart.Item("leg-108")).Lat;
+            chart.MoveSelected(50, 50);
+            Check(((ChartNavigatorLeg)chart.Item("leg-108")).Lat == lat, "a leg moved");
+
+            chart.Record();
+            ((ChartNavigatorLeg)chart.Item("leg-108")).Name = "Past the reef";
+            Check(SheetLayout.ItemRows(chart, ui).Any(r => r.Id == "leg-108" && r.Text == "Past the reef"), "a named leg is not listed");
+            var json = (Dictionary<string, object>)chart.ToJson().Arr("navigatorTrack")[0];
+            Check(json.Str("name") == "Past the reef" && ((ChartNavigatorLeg)ChartData.FromJson(chart.ToJson()).Item("leg-108")).Name == "Past the reef", "a leg's name is not saved as desktop's field");
+            Check(chart.Undo() && ((ChartNavigatorLeg)chart.Item("leg-108")).Name == "" && chart.Redo() && ((ChartNavigatorLeg)chart.Item("leg-108")).Name == "Past the reef", "naming a leg can't be undone");
+
+            chart.Select("leg-108", false);
+            chart.DeleteSelected();
+            Check(chart.NavigatorTrack.Count == 1, "a leg can't be deleted");
+            var again = new VoyageReadResult();
+            again.Legs.Add(Leg(108, 0, 1));
+            ChartVoyage.ApplyToChart(chart, again, firstRun: false);
+            ChartVoyage.ApplyToChart(ChartData.FromJson(chart.ToJson()), again, firstRun: false);
+            Check(chart.NavigatorTrack.Count == 1, "a deleted leg came back with the recording");
+            Check(chart.Undo() && chart.NavigatorTrack.Count == 2, "deleting a leg can't be undone");
+        }
+
+        private static void PreviousRecording()
+        {
+            string Session(string game) => "{\"type\":\"session\",\"day\":0,\"hour\":8,\"game\":\"" + game + "\"}\n";
+            string At(string more) => "{\"type\":\"position\",\"day\":0,\"hour\":9,\"lat\":30,\"lon\":1" + more + "}\n";
+            bool Offers(params string[] chunks) => ChartVoyage.HasRecordingOf(chunks, "new");
+            string old = Session("old") + At("");
+            Check(!Offers(), "an empty log was offered");
+            Check(!Offers(old), "an earlier game in the slot was offered to a fresh save");
+            Check(!Offers(old, Session("new") + At(",\"event\":\"start\"")), "the point recording started at was offered as a previous voyage");
+            Check(Offers(old, Session("new"), At("")) && Offers(old + Session("new") + At(""), Session("new")), "this save's own recording was not offered");
+            Check(!ChartVoyage.HasRecordingOf(new[] { old }, null), "a save Voyage Recorder never saw was offered a recording");
+
+            // Following from now on a fresh save goes on when its first session is written.
+            var carry = new VoyageCarry();
+            ChartVoyage.ReadVoyageRecorder(old, carry, latestGame: true);
+            carry.Game = "new";
+            var first = ChartVoyage.ReadVoyageRecorder(Session("new") + At(""), carry, stopAtNewGame: true);
+            Check(!first.StoppedAtNewGame && first.Points.Count == 1, "a fresh save's first session stopped Follow live");
+        }
+
+        private static void ItemSorting()
+        {
+            var chart = new ChartData();
+            foreach (string name in new[] { "Reef 10", "alcove", "Reef 2", "Bay" }) chart.AddLocation(1, 2).Name = name;
+            chart.Winds.Add(new ChartWind { Id = "w1", Label = "Zephyr" });
+            chart.Winds.Add(new ChartWind { Id = "w2", Label = "Gale" });
+            var ui = new ChartUiState();
+            string Rows() => string.Join("|", SheetLayout.ItemRows(chart, ui).Where(r => r.Id != null).Select(r => r.Text));
+            Check(Rows() == "Reef 10|alcove|Reef 2|Bay|Zephyr|Gale", "the usual order changed: " + Rows());
+            ui.ItemsSort = SheetLayout.SortNames;
+            Check(Rows() == "alcove|Bay|Reef 2|Reef 10|Gale|Zephyr", "A to Z: " + Rows());
+            ui.ItemsSort = SheetLayout.SortNewest;
+            Check(Rows() == "Bay|Reef 2|alcove|Reef 10|Gale|Zephyr", "newest first: " + Rows());
+            var button = SheetLayout.Build(chart, ui).Single(e => (e.Action ?? "").StartsWith("items-sort:"));
+            Check(button.Text == "Sort - Newest first" && button.Action == "items-sort:" + SheetLayout.SortOldest, "sort button: " + button.Text + " " + button.Action);
+            // Shift picks the rows between as they are listed.
+            ui.ItemsSort = SheetLayout.SortNames;
+            SheetLayout.SelectRow(chart, ui, chart.Features[1].Id, false, false);
+            SheetLayout.SelectRow(chart, ui, chart.Features[2].Id, true, false);
+            Check(chart.Selection.Count == 3 && !chart.IsSelected(chart.Features[0].Id), "Shift ignored the sorted order");
         }
 
         private static void VoyageComparisonRoundTrip()

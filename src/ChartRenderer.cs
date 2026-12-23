@@ -37,6 +37,9 @@ namespace ChartroomAtSea
         /// </summary>
         private static Material inkTextMaterial;
         private static Font font;
+        /// <summary>Whether drawn lines, arrows and marks get a thin black edge (the `Line outlines` setting).</summary>
+        public static bool LineOutlines = true;
+
         private static readonly List<TextMesh> mapTexts = new List<TextMesh>(), uiTexts = new List<TextMesh>();
         private static int mapTextsUsed, uiTextsUsed;
 
@@ -171,6 +174,7 @@ namespace ChartroomAtSea
             DrawLocations(fills, chart, map);
             // Recorded tracks and navigator fixes draw above islands and location silhouettes.
             DrawComparisons(fills, chart, map, ui);
+            DrawNavigatorTrack(fills, chart, map);
             DrawNavigatorFixes(fills, chart, map);
             DrawTrack(fills, chart, map);
             foreach (var note in chart.Notes)
@@ -495,6 +499,7 @@ namespace ChartroomAtSea
             var ink = selected ? Color(Ink.Accent) : WindColor;
             float length = (b - a).magnitude;
             var along = length > 0 ? (b - a) / length : Vector2.zero;
+            fills.BeginOutline();
             // Only the part over the map is dashed, so a long line zoomed far in stays a small mesh.
             var view = new SheetRect(map.X - 40, map.Y - 40, map.W + 80, map.H + 80);
             if (ClipToRect(a, b, view, out float from, out float to))
@@ -509,6 +514,7 @@ namespace ChartroomAtSea
                 fills.Circle(end, selected ? 10 : 8, ink);
                 fills.Circle(end, selected ? 6 : 5, Color(Ink.Paper));
             }
+            fills.EndOutline();
             if (length < 1) return;
             // Distance and bearing beside the line; the passage time is in the inspector, keeping the chart clear.
             var line = new ChartMeasure { Lon = lon, Lat = lat, EndLon = endLon, EndLat = endLat };
@@ -694,6 +700,7 @@ namespace ChartroomAtSea
             Vector2 a = new Vector2((float)ax, (float)ay), b = new Vector2((float)bx, (float)by);
             var ink = LineColor(line.Color);
             float length = (b - a).magnitude, width = (selected ? 3 : 2) * S;
+            fills.BeginOutline();
             var along = length > 0 ? (b - a) / length : Vector2.zero;
             var view = new SheetRect(map.X - 40, map.Y - 40, map.W + 80, map.H + 80);
             if (ClipToRect(a, b, view, out float from, out float to))
@@ -714,6 +721,7 @@ namespace ChartroomAtSea
                     }
                 }
             }
+            fills.EndOutline();
             if (!selected || length < 1) return;
             foreach (var end in new[] { a, b }) { fills.Circle(end, 6.5f * S, Color(Ink.Halo)); fills.Circle(end, 4.5f * S, ink); }
             string bearing = SheetLayout.FormatBearing(SheetLayout.MeasureBearing(line));
@@ -867,6 +875,7 @@ namespace ChartroomAtSea
         {
             var side = new Vector2(-direction.y, direction.x);
             Vector2 P(float u, float v) => at + direction * (u * scale) + side * (v * scale);
+            fills.Edge(color, P(tip, 0), P(back, -half), P(notch, 0), P(back, half));
             fills.Tri(P(tip, 0), P(back, -half), P(notch, 0), color);
             fills.Tri(P(tip, 0), P(notch, 0), P(back, half), color);
         }
@@ -877,7 +886,9 @@ namespace ChartroomAtSea
             var centre = At(chart, map, area.Lon, area.Lat);
             float radius = (float)(area.RangeNm / ChartData.MilesPerDegree * chart.Zoom);
             fills.Disc(centre, radius, Color(Ink.Wash));
+            fills.BeginOutline();
             fills.Dashed(MeshBuilder.CirclePoints(centre, radius), true, 6 * S, 4 * S, (selected ? 2f : 1.4f) * S, Color(selected ? Ink.Accent : Ink.Muted), View(map));
+            fills.EndOutline();
         }
 
         /// <summary>
@@ -887,6 +898,7 @@ namespace ChartroomAtSea
         private static void DrawSearch(MeshBuilder fills, ChartData chart, SheetRect map, ChartSearch search, bool selected, SearchOverlap group = null)
         {
             var centre = ChartGeometry.SearchCentre(search);
+            fills.BeginOutline();
             if (group != null && group.Lead == search)
             {
                 Vector2 Project(GeoPoint p) => At(chart, map, p.Lon, p.Lat);
@@ -927,6 +939,7 @@ namespace ChartroomAtSea
                 fills.Circle(origin, (float)chart.DotRadius, Color(Ink.Text));
                 if (selected) Halo(fills, map, origin);
             }
+            fills.EndOutline();
             var middle = At(chart, map, centre.Lon, centre.Lat);
             bool lead = group == null || group.Lead == search;
             var icon = group?.Centre ?? centre;
@@ -965,10 +978,12 @@ namespace ChartroomAtSea
             float size = (float)chart.WindLength / (34 * S);
             var ink = selected ? Color(Ink.Accent) : WindColor;
             var direction = (b - a).normalized;
+            fills.BeginOutline();
             fills.Line(a, b - direction * (4 * S * Mathf.Max(size, 0.5f)), (selected ? 2.5f : 2f) * Mathf.Max(size, 0.6f) * S, ink);
             Head(fills, b, direction, Mathf.Max(size, 0.5f) * S, 0, -9, -6, 5, ink);
             var centre = At(chart, map, wind.Lon, wind.Lat);
             if (selected) Halo(fills, map, centre);
+            fills.EndOutline();
             if (chart.Layer("labels") && wind.Label.Length > 0)
                 LabelWithHalo(wind.Label, centre.x, centre.y - 12 * S, selected ? Ink.Accent : Ink.Text, TextAnchor.UpperCenter, selected);
         }
@@ -1000,6 +1015,7 @@ namespace ChartroomAtSea
                 bool routeSelected = chart.IsSelected(route.Id);
                 bool active = routeSelected || route.Points.Exists(p => chart.IsSelected(p.Id));
                 float alpha = active ? 0.95f : 0.55f;
+                fills.BeginOutline();
                 DrawLegs(fills, chart, map, route.Points, (routeSelected ? 2.5f : 2f) * S, Fade(routeSelected ? Color(Ink.Accent) : RouteColor, alpha), active);
                 foreach (var point in route.Points)
                 {
@@ -1008,6 +1024,7 @@ namespace ChartroomAtSea
                     fills.Circle(at, (float)chart.DotRadius, Fade(RouteColor, alpha));
                     if (point.Name.Length > 0 && chart.Layer("labels")) LabelWithHalo(point.Name, at.x, at.y - 10 * S, Ink.Text, TextAnchor.UpperCenter, chart.IsSelected(point.Id), true);
                 }
+                fills.EndOutline();
             }
         }
 
@@ -1016,6 +1033,7 @@ namespace ChartroomAtSea
         {
             if (chart.Route.Count == 0 || !chart.Layer("routes")) return;
             var ink = RouteColor;
+            fills.BeginOutline();
             DrawLegs(fills, chart, map, chart.Route, 2.5f * S, ink, true);
             float radius = (float)chart.WaypointRadius;
             for (int i = 0; i < chart.Route.Count; i++)
@@ -1030,6 +1048,7 @@ namespace ChartroomAtSea
                 if (radius >= 4.5f * S) MapLabel((i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), at.x, at.y, 8 * S, Ink.Text, TextAnchor.MiddleCenter);
                 if (point.Name.Length > 0 && chart.Layer("labels")) LabelWithHalo(point.Name, at.x, at.y - 12 * S, selected ? Ink.Accent : Ink.Text, TextAnchor.UpperCenter, selected, true);
             }
+            fills.EndOutline();
         }
 
         /// <summary>
@@ -1045,6 +1064,7 @@ namespace ChartroomAtSea
                 if (!cmp.Shown || cmp.Points.Count == 0) continue;
                 anyShown = true;
                 var ink = ArtColor(cmp.Color, 90);
+                fills.BeginOutline();
                 foreach (var seg in ChartVoyage.TrackSegments(cmp.Points))
                 {
                     for (int i = 1; i < seg.Count; i++)
@@ -1055,6 +1075,7 @@ namespace ChartroomAtSea
                         fills.Line(a, b, 2.2f * S, ink);
                     }
                 }
+                fills.EndOutline();
                 if (ui != null && ui.CompareAlign)
                 {
                     var pos = ChartVoyage.PositionAtElapsed(cmp.Points, cmp.Start, ui.CompareElapsed);
@@ -1118,6 +1139,7 @@ namespace ChartroomAtSea
             var notch = end - dir * (head * 0.65f);
 
             fills.Line(start, shaftEnd, 2.2f * S, ink);
+            fills.Edge(ink, end, leftWing, notch, rightWing);
             fills.Quad(end, leftWing, notch, rightWing, ink);
         }
 
@@ -1143,6 +1165,7 @@ namespace ChartroomAtSea
             int year = ChartWinds.SettingsFor(chart).YearLength;
 
             var segments = ChartVoyage.TrackSegments(visible);
+            fills.BeginOutline();
             if (chart.Layer("trackLines"))
             {
                 foreach (var seg in segments)
@@ -1206,7 +1229,46 @@ namespace ChartroomAtSea
                 var left = lastPt - dir * (7f * S) - right * (6f * S);
                 var rgt = lastPt - dir * (7f * S) + right * (6f * S);
                 var notch = lastPt - dir * (4f * S);
+                fills.Edge(lineInk, tip, left, notch, rgt);
                 fills.Quad(tip, left, notch, rgt, lineInk);
+            }
+            fills.EndOutline();
+        }
+
+        // The navigator's dead reckoning in their fixes' color, dashed because it is only where they think the boat sailed.
+        private static void DrawNavigatorTrack(MeshBuilder fills, ChartData chart, SheetRect map)
+        {
+            if (!chart.Layer("track") || !chart.Layer("navigatorTrack")) return;
+            var ink = Fade(NavigatorFixColor, 0.95f);
+            fills.BeginOutline();
+            // A selected leg shows as a kept line does, on a stripe of the highlight color.
+            foreach (var leg in chart.NavigatorTrack)
+                if (chart.IsSelected(leg.Id))
+                    fills.Line(At(chart, map, leg.FromLon, leg.FromLat), At(chart, map, leg.Lon, leg.Lat), 5 * S, Color(Ink.Accent));
+            var run = new List<Vector2>();
+            ChartNavigatorLeg end = null;
+            void Draw() { if (run.Count > 1) fills.Dashed(run, false, 10 * S, 5 * S, 2f * S, ink, View(map)); }
+            foreach (var leg in chart.NavigatorTrack)
+            {
+                // A leg that doesn't start where the last one ended begins again from a new fix or port.
+                if (end == null || leg.FromLat != end.Lat || leg.FromLon != end.Lon)
+                {
+                    Draw();
+                    run.Clear();
+                    run.Add(At(chart, map, leg.FromLon, leg.FromLat));
+                }
+                run.Add(At(chart, map, leg.Lon, leg.Lat));
+                end = leg;
+            }
+            Draw();
+            fills.EndOutline();
+            if (!chart.Layer("labels")) return;
+            foreach (var leg in chart.NavigatorTrack)
+            {
+                if (leg.Name.Length == 0) continue;
+                var middle = (At(chart, map, leg.FromLon, leg.FromLat) + At(chart, map, leg.Lon, leg.Lat)) / 2;
+                bool selected = chart.IsSelected(leg.Id);
+                LabelWithHalo(leg.Name, middle.x, middle.y - 8 * S, selected ? Ink.Accent : Ink.Text, TextAnchor.UpperCenter, selected);
             }
         }
 
@@ -1233,6 +1295,7 @@ namespace ChartroomAtSea
                 double spread = fix.Error + ChartVoyage.FixRoundingDeg;
                 var nw = At(chart, map, focus.Lon - spread, focus.Lat + spread);
                 var se = At(chart, map, focus.Lon + spread, focus.Lat - spread);
+                fills.BeginOutline();
 
                 if (fix.HasLat && fix.HasLon)
                 {
@@ -1242,6 +1305,7 @@ namespace ChartroomAtSea
                         fills.Rect(box, Fade(ink, 0.16f));
                         fills.Frame(box, 1.6f * S, Fade(ink, 0.65f));
                     }
+                    fills.Edge(ink, new Vector2(pt.x, pt.y - 7 * S), new Vector2(pt.x - 7 * S, pt.y), new Vector2(pt.x, pt.y + 7 * S), new Vector2(pt.x + 7 * S, pt.y));
                     fills.Diamond(pt.x, pt.y, 7f * S, Color(Ink.Halo));
                     fills.Diamond(pt.x, pt.y, 5f * S, ink);
                 }
@@ -1275,6 +1339,7 @@ namespace ChartroomAtSea
                 if (fix.WindFrom.HasValue && chart.Layer("trackWinds") && map.Contains(pt.x, pt.y) &&
                     WindInk(chart, fix.T, ChartWinds.SettingsFor(chart).YearLength, out var wind))
                     DrawTrackWindArrow(fills, pt, fix.WindFrom.Value, wind);
+                fills.EndOutline();
 
                 if (fix.ShowLabel && chart.Layer("labels") && map.Contains(pt.x, pt.y))
                 {
@@ -1288,6 +1353,7 @@ namespace ChartroomAtSea
         {
             var at = At(chart, map, position.Lon, position.Lat);
             var ink = selected ? Color(Ink.Accent) : WindColor;
+            fills.BeginOutline();
             fills.Dashed(new[] { At(chart, map, position.FromLon, position.FromLat), at }, false, 6 * S, 4 * S, 1.5f * S, ink, View(map));
             float radius = (float)(position.SigmaNm / ChartData.MilesPerDegree * chart.Zoom);
             if (radius >= 3 * S)
@@ -1300,6 +1366,7 @@ namespace ChartroomAtSea
             fills.Round(arc, false, (selected ? 2.4f : 1.8f) * S, ink);
             fills.Circle(at, 1.8f * S, ink);
             if (selected) Halo(fills, map, at);
+            fills.EndOutline();
             if (chart.Layer("labels") && (selected || position.Label.Length > 0))
             {
                 string when = ChartGeometry.FormatGameTime(position.T);
@@ -1672,7 +1739,58 @@ namespace ChartroomAtSea
         {
             private readonly List<Vector3> vertices = new List<Vector3>();
             private readonly List<Color32> colors = new List<Color32>();
-            private readonly List<int> indices = new List<int>();
+            private List<int> indices = new List<int>();
+
+            // While outlining, every solid line, circle and Edge also goes into this list a little larger in black. It
+            // is put under the whole group at the end, so no piece's edge crosses its neighbour.
+            private List<int> outline;
+            private int outlineFrom;
+            private static float EdgeWidth => 0.7f * S;
+            private static readonly Color EdgeInk = new Color(0, 0, 0, 0.85f);
+
+            public void BeginOutline()
+            {
+                if (!LineOutlines) return;
+                outline = new List<int>();
+                outlineFrom = indices.Count;
+            }
+
+            public void EndOutline()
+            {
+                if (outline == null) return;
+                indices.InsertRange(outlineFrom, outline);
+                outline = null;
+            }
+
+            /// <summary>Starts an outline piece. Washes, paper halos and faded ink get none, as black would show through them.</summary>
+            private bool Under(Color color, out List<int> group)
+            {
+                group = outline;
+                if (outline == null || color.a < 0.9f) return false;
+                outline = null;
+                var under = group;
+                group = indices;
+                indices = under;
+                return true;
+            }
+
+            private void Over(List<int> group)
+            {
+                outline = indices;
+                indices = group;
+            }
+
+            /// <summary>The outline of a solid shape drawn next, from its corners.</summary>
+            public void Edge(Color color, params Vector2[] corners)
+            {
+                if (!Under(color, out var group)) return;
+                for (int i = 0; i < corners.Length; i++)
+                {
+                    Line(corners[i], corners[(i + 1) % corners.Length], 2 * EdgeWidth, EdgeInk);
+                    Circle(corners[i], EdgeWidth, EdgeInk, 8);
+                }
+                Over(group);
+            }
 
             private List<Vector2> uv;
             public void Stamp(Vector2 centre, Vector2 dx, Vector2 dy, Color color, Rect rect)
@@ -1707,10 +1825,18 @@ namespace ChartroomAtSea
                 Rect(new SheetRect(r.Right, r.Y, width, r.H), color);
             }
 
-            public void Line(Vector2 from, Vector2 to, float width, Color color)
+            public void Line(Vector2 from, Vector2 to, float width, Color color) => Line(from, to, width, color, EdgeWidth);
+
+            private void Line(Vector2 from, Vector2 to, float width, Color color, float endEdge)
             {
                 var along = to - from;
                 if (along.sqrMagnitude < 1e-6f) return;
+                if (Under(color, out var group))
+                {
+                    var past = along.normalized * endEdge;
+                    Line(from - past, to + past, width + 2 * EdgeWidth, EdgeInk);
+                    Over(group);
+                }
                 var side = new Vector2(-along.y, along.x).normalized * (width / 2);
                 Quad(from - side, from + side, to + side, to - side, color);
             }
@@ -1753,6 +1879,11 @@ namespace ChartroomAtSea
 
             public void Circle(Vector2 centre, float radius, Color color, int sides = 20)
             {
+                if (Under(color, out var group))
+                {
+                    Circle(centre, radius + EdgeWidth, EdgeInk, sides);
+                    Over(group);
+                }
                 int c = vertices.Count;
                 vertices.Add(centre);
                 colors.Add(color);
@@ -1800,8 +1931,20 @@ namespace ChartroomAtSea
             }
 
             /// <summary>A solid circle's edge, as a paper-filled waypoint or a magnet ring.</summary>
-            public void Ring(Vector2 centre, float radius, float width, Color color) =>
-                Round(CirclePoints(centre, radius), true, width, color);
+            public void Ring(Vector2 centre, float radius, float width, Color color)
+            {
+                var points = CirclePoints(centre, radius);
+                // Outlined by its segments alone: edging every join disc too would double a long track's mesh.
+                if (Under(color, out var group))
+                {
+                    for (int i = 0; i < points.Count; i++) Line(points[i], points[(i + 1) % points.Count], width + 2 * EdgeWidth, EdgeInk);
+                    Over(group);
+                }
+                var held = outline;
+                outline = null;
+                Round(points, true, width, color);
+                outline = held;
+            }
 
             /// <summary>Lines through points with rounded joins, so thick strokes have no notches at their corners.</summary>
             public void Round(IList<Vector2> points, bool closed, float width, Color color)
@@ -1817,7 +1960,8 @@ namespace ChartroomAtSea
             /// </summary>
             public void Dashed(IList<Vector2> points, bool closed, float dash, float gap, float width, Color color, SheetRect view)
             {
-                float period = dash + gap, along = 0;
+                // A short gap would close up if each dash's edge reached fully into it.
+                float period = dash + gap, along = 0, endEdge = Mathf.Min(EdgeWidth, gap * 0.12f);
                 int n = points.Count, segments = closed && n > 2 ? n : n - 1;
                 for (int i = 0; i < segments; i++)
                 {
@@ -1831,7 +1975,7 @@ namespace ChartroomAtSea
                         for (float d = Mathf.Floor(start / period) * period; d < end; d += period)
                         {
                             float s0 = Mathf.Max(d, start), s1 = Mathf.Min(d + dash, end);
-                            if (s1 > s0) Line(a + direction * (s0 - along), a + direction * (s1 - along), width, color);
+                            if (s1 > s0) Line(a + direction * (s0 - along), a + direction * (s1 - along), width, color, endEdge);
                         }
                     }
                     along += length;

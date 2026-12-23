@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 
 namespace ChartroomAtSea
 {
@@ -88,7 +89,7 @@ namespace ChartroomAtSea
         public bool LibraryOpen, LibrarySecrets;
         public string LibrarySearch = "", LibraryRegion;
         public int LibraryScroll;
-        public string ItemsSearch = "", ItemsFilter = "all";
+        public string ItemsSearch = "", ItemsFilter = "all", ItemsSort = SheetLayout.SortOldest;
         /// <summary>The groups folded up in the chart items list: item kinds, or "hidden".</summary>
         public HashSet<string> CollapsedGroups = new HashSet<string>();
         public bool BoatsOpen;
@@ -417,13 +418,14 @@ namespace ChartroomAtSea
                     Layer("Manual locations", "trackVoyageManualLocations", true);
                     Layer("Wind direction", "trackWinds", true);
                     Layer("Navigator fixes", "navigatorFixes", true);
+                    Layer("Navigator's track", "navigatorTrack", true);
                     Layer("Track key", "trackKey", true);
                     Layer("Voyage Recorder hotkeys", "keyOverlay");
                     entries.Add(Entry("Import file...", "transfer:import"));
                     entries.Add(Entry("Paste positions...", "transfer:paste"));
                     entries.Add(Entry("Save voyage to file...", "transfer:export"));
                     entries.Add(Entry(ui.MarkingTrack ? "Cancel mark position" : "Mark position on track", "voyage-mark"));
-                    entries.Add(Entry("Clear track", chart.Track.Count > 0 || chart.NavigatorFixes.Count > 0 ? "voyage-clear" : null));
+                    entries.Add(Entry("Clear track", chart.Track.Count > 0 || chart.NavigatorFixes.Count > 0 || chart.NavigatorTrack.Count > 0 ? "voyage-clear" : null));
                     entries.Add(Entry(chart.Comparisons.Count > 0 ? "Compare a voyage (" + chart.Comparisons.Count + ")" : "Compare a voyage", "voyage-compare"));
                     break;
                 case "Sync":
@@ -567,6 +569,7 @@ namespace ChartroomAtSea
                 case ChartDr position: return DrInspector(list, chart, ui, position, x, top, w);
                 case ChartTrackPoint trackPoint: return TrackInspector(list, chart, ui, trackPoint, x, top, w);
                 case ChartNavigatorFix fix: return FixInspector(list, chart, ui, fix, x, top, w);
+                case ChartNavigatorLeg leg: return LegInspector(list, chart, ui, leg, x, top, w);
                 default:
                     if (ui.Tool == "dr") return top;
                     list.Add(Text(x, top, w, "Nothing selected", TitleText, Ink.Muted));
@@ -1183,6 +1186,19 @@ namespace ChartroomAtSea
             return top;
         }
 
+        private static float LegInspector(List<SheetElement> list, ChartData chart, ChartUiState ui, ChartNavigatorLeg leg, float x, float top, float w)
+        {
+            top = InspectorHeading(list, chart, x, top, w, "Navigator's track", "Dead reckoning leg", false, lockable: false);
+            top = LabelledField(list, ui, x, top, w, "Name", "name", leg.Name);
+            var lines = new List<string>();
+            if (leg.Day.Length > 0 || leg.Time.Length > 0) lines.Add((leg.Day.Length > 0 ? "Day " + leg.Day : "") + (leg.Time.Length > 0 ? " · " + leg.Time : ""));
+            lines.Add(FormatBearing(leg.Heading) + " · " + FormatNumber(leg.Knots) + " kn");
+            lines.Add("Sailed: " + leg.Hours.ToString("0.##", CultureInfo.InvariantCulture) + " h" + (HideDistances ? "" : " · " + FormatNm(leg.Knots * leg.Hours) + " nm"));
+            if (!HideCoordinates) lines.Add("Ends: " + FormatDegrees(leg.Lat) + ", " + FormatDegrees(leg.Lon));
+            if (leg.Navigator.Length > 0) lines.Add("Navigator: " + leg.Navigator);
+            return Lines(list, x, top, w, lines.ToArray());
+        }
+
         private static float DrPanel(List<SheetElement> list, ChartData chart, ChartUiState ui, float x, float top, float w)
         {
             list.Add(Text(x, top, w, "Dead reckoning", TitleText, Ink.Text));
@@ -1341,6 +1357,7 @@ namespace ChartroomAtSea
                 case ChartDr d: return d.Label.Length > 0 ? d.Label : "DR position";
                 case ChartTrackPoint tp: return !string.IsNullOrEmpty(tp.Name) ? tp.Name : tp.Source == "plotted" ? "Plotted position" : tp.Source == "manual" ? "Manual position" : tp.Day.Length > 0 ? "Mark · Day " + tp.Day : "Recorded mark";
                 case ChartNavigatorFix fix: return "Fix · " + fix.Tool + (fix.Day.Length > 0 ? " D-" + fix.Day : "");
+                case ChartNavigatorLeg leg: return leg.Name.Length > 0 ? leg.Name : "Leg · D-" + leg.Day + " " + leg.Time;
                 default: return "";
             }
         }
@@ -1351,7 +1368,7 @@ namespace ChartroomAtSea
             Group("feature", "Locations"), Group("route", "Waypoints"), Group("saved-route", "Saved routes"), Group("search", "Search areas"),
             Group("measure", "Measure line"), Group("line", "Kept lines"), Group("wind", "Wind"), Group("dr", "Dead reckoning"),
             Group("note", "Notes"), Group("art", "Artwork"), Group("stroke", "Drawings"), Group("fix", "Navigator fixes"),
-            Group("track", "Track positions"), Group("hidden", "Hidden from list")
+            Group("leg", "Navigator's track"), Group("track", "Track positions"), Group("hidden", "Hidden from list")
         };
 
         private static KeyValuePair<string, string> Group(string id, string label) => new KeyValuePair<string, string>(id, label);
@@ -1362,6 +1379,32 @@ namespace ChartroomAtSea
             public string Id, Text, Action;
             /// <summary>How many items a heading's group holds.</summary>
             public int Count;
+        }
+
+        public const string SortOldest = "Oldest first", SortNewest = "Newest first", SortNames = "A to Z";
+        public static readonly string[] ItemSorts = { SortOldest, SortNames, SortNewest };
+
+        /// <summary>Names in alphabetical order, with numbers in them counted: Waypoint 2 before Waypoint 10.</summary>
+        private static int CompareNames(string a, string b)
+        {
+            int i = 0, j = 0;
+            while (i < a.Length && j < b.Length)
+            {
+                int from = i, other = j;
+                bool digits = char.IsDigit(a[i]);
+                if (digits != char.IsDigit(b[j])) break;
+                while (i < a.Length && char.IsDigit(a[i]) == digits) i++;
+                while (j < b.Length && char.IsDigit(b[j]) == digits) j++;
+                string x = a.Substring(from, i - from), y = b.Substring(other, j - other);
+                if (digits)
+                {
+                    x = x.TrimStart('0'); y = y.TrimStart('0');
+                    if (x.Length != y.Length) return x.Length - y.Length;
+                }
+                int order = string.Compare(x, y, StringComparison.CurrentCultureIgnoreCase);
+                if (order != 0) return order;
+            }
+            return string.Compare(a.Substring(i), b.Substring(j), StringComparison.CurrentCultureIgnoreCase);
         }
 
         public static List<ItemRow> ItemRows(ChartData chart, ChartUiState ui)
@@ -1381,6 +1424,10 @@ namespace ChartroomAtSea
             foreach (var group in ItemGroups)
             {
                 if (!groups.TryGetValue(group.Key, out var members)) continue;
+                // Items are kept in the order they were added.
+                if (ui.ItemsSort == SortNewest) members.Reverse();
+                else if (ui.ItemsSort == SortNames)
+                    members = members.OrderBy(m => m.Text, Comparer<string>.Create(CompareNames)).ToList();
                 // Searching opens every group with a match, and filtering opens the filtered group.
                 bool forced = search.Length > 0 || ui.ItemsFilter != "all" && group.Key != "hidden";
                 bool open = forced || !ui.CollapsedGroups.Contains(group.Key);
@@ -1428,7 +1475,7 @@ namespace ChartroomAtSea
             }
         }
 
-        private const float ItemsHeader = 220 + ButtonHeight + 8;
+        private const float ItemsHeader = 220 + 2 * (ButtonHeight + 8);
 
         public static SheetRect ItemsList => new SheetRect(Right.X + 18, Right.Y + 16, Right.W - 36, Right.H - ItemsHeader - 32);
 
@@ -1456,6 +1503,9 @@ namespace ChartroomAtSea
             string filter = ui.ItemsFilter == "artwork" ? "Artwork" : ui.ItemsFilter == "drawings" ? "Drawings" : "All";
             string next = ui.ItemsFilter == "all" ? "artwork" : ui.ItemsFilter == "artwork" ? "drawings" : "all";
             list.Add(Button(new SheetRect(x, top - ButtonHeight, w, ButtonHeight), "Filter - " + filter, "items-filter:" + next));
+            top -= ButtonHeight + 8;
+            string sort = ItemSorts[(Array.IndexOf(ItemSorts, ui.ItemsSort) + 1) % ItemSorts.Length];
+            list.Add(Button(new SheetRect(x, top - ButtonHeight, w, ButtonHeight), "Sort - " + ui.ItemsSort, "items-sort:" + sort));
             top -= ButtonHeight + 8;
             var selected = chart.SelectedListed();
             list.Add(Button(new SheetRect(x, top - ButtonHeight, w, ButtonHeight), selected.Count > 0 && selected.TrueForAll(i => i.Unlisted) ? "Show in list" : "Hide from list",
@@ -1691,7 +1741,7 @@ namespace ChartroomAtSea
             else if (voyage && ui.ImportPreview != null)
             {
                 var data = ui.ImportPreview;
-                list.Add(Text(x, top - 180, w, $"{data.Points.Count} positions, {data.Fixes.Count} fixes, {data.Notes.Count} notes", SmallText, Ink.Text));
+                list.Add(Text(x, top - 180, w, $"{data.Points.Count} positions, {data.Fixes.Count} fixes, {data.Notes.Count} notes" + (data.Legs.Count > 0 ? $", {data.Legs.Count} navigator's track legs" : ""), SmallText, Ink.Text));
                 list.Add(Text(x, top - 240, w, $"{data.Missions.Count} missions, {data.Ports.Count} ports, {data.Landfalls.Count} landfalls", SmallText, Ink.Text));
                 list.Add(Text(x, top - 330, w, "Discoveries can clear matching areas. Undo restores them.", SmallText, Ink.Muted));
                 list.Add(Button(new SheetRect(x, box.Y+26, 320, ButtonHeight), "Import", "file-accept"));
@@ -1960,7 +2010,7 @@ namespace ChartroomAtSea
             ("The chart canvas", "Drag to pan, scroll to zoom, and middle-click to pan with any tool. Right-click measures by default, and double-click adds a location. Hold Shift and drag to select several items at once, or click stacked items to cycle through them."),
             ("Chart tools & inspector", "Give search areas the same name to see where they overlap. Select an area and choose Resolve to location when you find the island."),
             ("Routes and passage estimates", "Click waypoints with Plot route for a passage estimate. Shift-select track positions to save a route or navigator fixes to plot a location."),
-            ("Chart items", "Everything on this chart is listed on the right by type. Click a heading to fold its group, or any item to inspect, hide or lock it."),
+            ("Chart items", "Everything on this chart is listed on the right by type. Click a heading to fold its group, or any item to inspect, hide or lock it. Sort changes the order within each group."),
             ("Sharing and desktop sync", "Use File to import or export editable chart and drawing PNGs. Use Sync to connect this chart live to desktop Chartroom."),
             ("View, Voyage and Map", "Open View to toggle chart layers. Use Voyage to follow, import or save a track. Filter seasonal winds in the track key. Map, when enabled in the BepInEx config, reveals island locations and trade winds."),
             ("You're ready to chart", "Press the '?' button anytime to replay this tutorial or view Controls. Change your chart key, right-click tool, chart colors and enable the 'Map' menu in the config file at BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg or in game using BepInEx Configuration Manager.")

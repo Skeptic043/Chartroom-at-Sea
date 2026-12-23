@@ -137,7 +137,8 @@ namespace ChartroomAtSea
                 VoyageMenu = Plugin.VoyageMenu.Value,
                 ClimateColourblind = Plugin.ClimateWindsColourblind.Value,
                 TutorialWelcome = !Plugin.TutorialSeen.Value,
-                CollapsedGroups = Plugin.ReadItemGroups()
+                CollapsedGroups = Plugin.ReadItemGroups(),
+                ItemsSort = Plugin.ItemSort.Value
             };
             foreach (string id in Plugin.FavouriteBrushes.Value.Split(','))
                 if (Brush.Find(id) != null && !Ui.Favourites.Contains(id)) Ui.Favourites.Add(id);
@@ -419,7 +420,7 @@ namespace ChartroomAtSea
                 case ChartTrackPoint _:
                 case ChartWind _: return field == "name" || field == "day" || field == "time";
                 case ChartNote _: return field == "name" || field == "note-title" || field == "note-text" || field == "day" || field == "time";
-                case ChartSavedRoute _: case ChartSearch _: case ChartDr _: return field == "name";
+                case ChartSavedRoute _: case ChartSearch _: case ChartDr _: case ChartNavigatorLeg _: return field == "name";
                 default: return false;
             }
         }
@@ -618,6 +619,7 @@ namespace ChartroomAtSea
                     switch (field) { case "name": case "note-title": return n.Name; case "note-text": return n.Text; case "day": return n.Day; case "time": return n.Time; }
                     break;
                 case ChartDr d: if (field == "name") return d.Label; break;
+                case ChartNavigatorLeg l: if (field == "name") return l.Name; break;
             }
             if (item != null && field == "lat") return SheetLayout.FormatDegrees(item.Lat);
             if (item != null && field == "lon") return SheetLayout.FormatDegrees(item.Lon);
@@ -747,6 +749,7 @@ namespace ChartroomAtSea
                     else if (field == "day") n.Day = value; else if (field == "time") n.Time = value;
                     break;
                 case ChartDr d: if (field == "name") d.Label = value; break;
+                case ChartNavigatorLeg l: if (field == "name") l.Name = value; break;
             }
         }
 
@@ -1250,6 +1253,7 @@ namespace ChartroomAtSea
                     return;
                 case "items-group": Plugin.ToggleItemGroup(arg); return;
                 case "items-hide": chart.ToggleUnlisted(); break;
+                case "items-sort": Plugin.ItemSort.Value = arg; Ui.ItemsScroll = 0; return;
                 case "items-filter": Ui.ItemsFilter = arg; Ui.ItemsScroll = 0; return;
                 case "brush-group": Ui.BrushGroup = arg; return;
                 case "favourite":
@@ -1386,7 +1390,8 @@ namespace ChartroomAtSea
                     {
                         Ui.OpenMenu = null;
                         Ui.LibraryOpen = Ui.BoatsOpen = Ui.CompareOpen = false;
-                        Ui.FollowConfirmOpen = true;
+                        if (VoyageFollower.HasPrevious()) Ui.FollowConfirmOpen = true;
+                        else Act(chart, map, "voyage-follow-live-only");
                     }
                     return;
                 case "voyage-follow-import":

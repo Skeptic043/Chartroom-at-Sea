@@ -216,6 +216,7 @@ namespace ChartroomAtSea
             public List<ChartDr> DrPositions;
             public List<ChartTrackPoint> Track;
             public List<ChartNavigatorFix> NavigatorFixes;
+            public List<ChartNavigatorLeg> NavigatorTrack;
             public List<ChartVisit> Visits;
             public Dictionary<string, object> Recording;
             public double DrPercent;
@@ -271,6 +272,7 @@ namespace ChartroomAtSea
             foreach (var item in DrPositions) yield return item;
             foreach (var item in Track) yield return item;
             foreach (var item in NavigatorFixes) yield return item;
+            foreach (var item in NavigatorTrack) yield return item;
         }
 
         public ChartItem Item(string id)
@@ -298,6 +300,7 @@ namespace ChartroomAtSea
                 case ChartDr _: return "dr";
                 case ChartTrackPoint _: return "track";
                 case ChartNavigatorFix _: return "fix";
+                case ChartNavigatorLeg _: return "leg";
                 default: return null;
             }
         }
@@ -319,8 +322,8 @@ namespace ChartroomAtSea
 
         public bool IsItemLocked(string id) => IsLocked(Item(id));
 
-        /// <summary>DR positions and navigator fixes stay where they were recorded: pressing one pans instead of moving it.</summary>
-        public bool IsImmovable(string id) => Item(id) is ChartDr || Item(id) is ChartNavigatorFix;
+        /// <summary>DR positions, navigator fixes and their track stay where they were recorded: pressing one pans instead of moving it.</summary>
+        public bool IsImmovable(string id) => Item(id) is ChartDr || Item(id) is ChartNavigatorFix || Item(id) is ChartNavigatorLeg;
 
         public void Select(string id, bool additive)
         {
@@ -355,6 +358,7 @@ namespace ChartroomAtSea
                 case ChartDr _: return Layer("deadReckoning");
                 case ChartTrackPoint p: return TrackPointVisible(p);
                 case ChartNavigatorFix f: return !f.Hidden && Layer("track") && Layer("navigatorFixes") && RecentFix(f);
+                case ChartNavigatorLeg _: return Layer("track") && Layer("navigatorTrack");
                 default: return false;
             }
         }
@@ -377,6 +381,7 @@ namespace ChartroomAtSea
                 case ChartDr _: Layers["deadReckoning"] = true; break;
                 case ChartTrackPoint _: Layers["track"] = true; break;
                 case ChartNavigatorFix _: Layers["track"] = Layers["navigatorFixes"] = true; break;
+                case ChartNavigatorLeg _: Layers["track"] = Layers["navigatorTrack"] = true; break;
             }
         }
 
@@ -433,6 +438,7 @@ namespace ChartroomAtSea
             Track = CloneAll(source.Track);
             NavigatorFixes = CloneAll(source.NavigatorFixes);
             Comparisons = new List<ChartComparison>(source.Comparisons);
+            NavigatorTrack = CloneAll(source.NavigatorTrack);
             Visits = new List<ChartVisit>(source.Visits);
             DismissedNotes = new List<string>(source.DismissedNotes);
             DismissedFixes = new List<string>(source.DismissedFixes);
@@ -477,6 +483,7 @@ namespace ChartroomAtSea
                     DrPositions = CloneAll(s.DrPositions),
                     Track = CloneAll(s.Track),
                     NavigatorFixes = CloneAll(s.NavigatorFixes),
+                    NavigatorTrack = CloneAll(s.NavigatorTrack),
                     Visits = new List<ChartVisit>(s.Visits), Recording = s.Recording,
                     DrPercent = s.DrPercent,
                     Extra = new Dictionary<string, object>(Extra)
@@ -497,6 +504,7 @@ namespace ChartroomAtSea
                 s.DrPositions = CloneAll(updated.DrPositions);
                 s.Track = CloneAll(updated.Track);
                 s.NavigatorFixes = CloneAll(updated.NavigatorFixes);
+                s.NavigatorTrack = CloneAll(updated.NavigatorTrack);
                 s.Visits = updated.Visits;
                 s.Recording = updated.Recording;
                 s.DrPercent = updated.DrPercent;
@@ -526,6 +534,7 @@ namespace ChartroomAtSea
             DrPositions = CloneAll(state.DrPositions);
             Track = CloneAll(state.Track);
             NavigatorFixes = CloneAll(state.NavigatorFixes);
+            NavigatorTrack = CloneAll(state.NavigatorTrack);
             Visits = new List<ChartVisit>(state.Visits);
             Recording = state.Recording;
             DrPercent = state.DrPercent;
@@ -540,6 +549,7 @@ namespace ChartroomAtSea
             Features = CloneAll(Features), Measure = (ChartMeasure)Measure?.Clone(), Lines = CloneAll(Lines), Route = CloneAll(Route),
             SavedRoutes = CloneAll(SavedRoutes), Winds = CloneAll(Winds), Searches = CloneAll(Searches),
             Art = CloneAll(Art), Notes = CloneAll(Notes), DrPositions = CloneAll(DrPositions),
+            NavigatorTrack = CloneAll(NavigatorTrack),
             Visits = new List<ChartVisit>(Visits), Recording = Recording,
             Track = CloneAll(Track), NavigatorFixes = CloneAll(NavigatorFixes), DrPercent = DrPercent
         };
@@ -676,7 +686,7 @@ namespace ChartroomAtSea
         /// <summary>Deletes the selected items that are not locked.</summary>
         public void DeleteSelected()
         {
-            var doomed = Selection.FindAll(id => Exists(id) && (!IsItemLocked(id) || Item(id) is ChartNavigatorFix));
+            var doomed = Selection.FindAll(id => Exists(id) && (!IsItemLocked(id) || Item(id) is ChartNavigatorFix || Item(id) is ChartNavigatorLeg));
             if (doomed.Count == 0) return;
             Record();
             foreach (var note in Notes)
@@ -685,6 +695,9 @@ namespace ChartroomAtSea
             foreach (var fix in NavigatorFixes)
                 if (doomed.Contains(fix.Id) && !DismissedFixes.Contains(fix.Key))
                     DismissedFixes.Add(fix.Key);
+            foreach (var leg in NavigatorTrack)
+                if (doomed.Contains(leg.Id) && !DismissedFixes.Contains(leg.Id))
+                    DismissedFixes.Add(leg.Id);
             Features.RemoveAll(i => doomed.Contains(i.Id));
             Route.RemoveAll(i => doomed.Contains(i.Id));
             Winds.RemoveAll(i => doomed.Contains(i.Id));
@@ -695,6 +708,7 @@ namespace ChartroomAtSea
             RestoreFixes(doomed);
             Track.RemoveAll(i => doomed.Contains(i.Id));
             NavigatorFixes.RemoveAll(i => doomed.Contains(i.Id));
+            NavigatorTrack.RemoveAll(i => doomed.Contains(i.Id));
             if (Measure != null && doomed.Contains(Measure.Id)) Measure = null;
             Lines.RemoveAll(i => doomed.Contains(i.Id));
             foreach (var route in SavedRoutes) route.Points.RemoveAll(p => doomed.Contains(p.Id));
@@ -743,7 +757,7 @@ namespace ChartroomAtSea
             {
                 var item = Item(id);
                 if (item is ChartSavedRoute route) { foreach (var p in route.Points) if (!p.Locked && !moving.Contains(p)) moving.Add(p); }
-                else if (item != null && !item.Locked && !(item is ChartDr) && !(item is ChartNavigatorFix) && !moving.Contains(item)) moving.Add(item);
+                else if (item != null && !item.Locked && !(item is ChartDr) && !(item is ChartNavigatorFix) && !(item is ChartNavigatorLeg) && !moving.Contains(item)) moving.Add(item);
             }
             return moving;
         }
@@ -813,6 +827,7 @@ namespace ChartroomAtSea
                     return new GeoPoint(lat / route.Points.Count, lon / route.Points.Count);
                 case ChartNavigatorFix fix:
                     return ChartVoyage.FixFocus(this, fix, out _);
+                case ChartNavigatorLeg leg: return new GeoPoint((leg.FromLat + leg.Lat) / 2, (leg.FromLon + leg.Lon) / 2);
                 default: return item.At;
             }
         }
@@ -876,7 +891,7 @@ namespace ChartroomAtSea
                     Take(focus.Lat, focus.Lon);
                     continue;
                 }
-                if (item is ChartTrackPoint tp && !Shown(tp)) continue;
+                if ((item is ChartTrackPoint || item is ChartNavigatorLeg) && !Shown(item)) continue;
                 if (item is ChartArt pinned && !pinned.IsStroke && pinned.Fixed) continue;
                 Take(item.Lat, item.Lon);
                 if (item is ChartArt art)
@@ -906,6 +921,7 @@ namespace ChartroomAtSea
                     Take(feature.Lat+radius,feature.Lon+radius);
                 }
                 if (item is ChartMeasure line) Take(line.EndLat, line.EndLon);
+                if (item is ChartNavigatorLeg leg) Take(leg.FromLat, leg.FromLon);
                 if (item is ChartSearch search) foreach (var p in ChartGeometry.SearchOutline(search)) Take(p.Lat, p.Lon);
                 if (item is ChartFeature area && area.IsArea)
                 {
@@ -932,7 +948,7 @@ namespace ChartroomAtSea
         }
 
         public bool HasItems => Features.Count > 0 || Measure != null || Lines.Count > 0 || Route.Count > 0 || SavedRoutes.Count > 0 || Winds.Count > 0 ||
-                                Searches.Count > 0 || Art.Count > 0 || Notes.Count > 0 || DrPositions.Count > 0 || Track.Count > 0 || NavigatorFixes.Count > 0 || Comparisons.Count > 0;
+                                Searches.Count > 0 || Art.Count > 0 || Notes.Count > 0 || DrPositions.Count > 0 || Track.Count > 0 || NavigatorFixes.Count > 0 || NavigatorTrack.Count > 0 || Comparisons.Count > 0;
 
         // --- Sizes and hits. Desktop works in screen pixels; the sheet is finer by SheetPerScreen.
 
@@ -1095,6 +1111,15 @@ namespace ChartroomAtSea
                     }
                     if (dist <= 10 * SheetPerScreen) Consider(fix.Id, dist + 2 * SheetPerScreen, true);
                 }
+            foreach (var leg in NavigatorTrack)
+                if (Shown(leg))
+                {
+                    ToSheet(map, leg.FromLon, leg.FromLat, out double ax, out double ay);
+                    ToSheet(map, leg.Lon, leg.Lat, out double bx, out double by);
+                    double distance = SegmentDistance(x, y, ax, ay, bx, by);
+                    // Fixes, track positions and other marks along it win when they are as close.
+                    if (distance <= LineReach) Consider(leg.Id, distance + 4 * SheetPerScreen, true);
+                }
             for (int i = Track.Count - 1; i >= 0; i--)
             {
                 var tp = Track[i];
@@ -1164,7 +1189,7 @@ namespace ChartroomAtSea
             var found = new List<ChartItem>();
             foreach (var item in AllItems())
             {
-                if (item is ChartSavedRoute || !Shown(item)) continue;
+                if (item is ChartSavedRoute || item is ChartNavigatorLeg || !Shown(item)) continue;
                 double fx, fy;
                 if (item is ChartArt pinned && !pinned.IsStroke && pinned.Fixed) pinned.SheetCenter(this, map, out fx, out fy);
                 else { var at = FocusOf(item); ToSheet(map, at.Lon, at.Lat, out fx, out fy); }
@@ -1337,7 +1362,7 @@ namespace ChartroomAtSea
         {
             "view", "layout", "layers", "features", "measures", "segments", "measureSpeedKn", "route", "savedRoutes", "winds",
             "searches", "notes", "artwork", "imageAssets", "strokes", "drPositions", "drPercent", "speedKn", "climateDay",
-            "track", "navigatorFixes", "visits", "comparisons", "dismissedNotes", "dismissedFixes", "recording", "compareStartId", "followLive", "printedMap", "gameMiles", "searchesKept", "searchesChecked"
+            "track", "navigatorFixes", "navigatorTrack", "visits", "comparisons", "dismissedNotes", "dismissedFixes", "recording", "compareStartId", "followLive", "printedMap", "gameMiles", "searchesKept", "searchesChecked"
         };
 
         /// <summary>The fields of a JSON object other than the ones named, or null when there are none.</summary>

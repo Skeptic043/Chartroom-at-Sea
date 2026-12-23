@@ -64,8 +64,10 @@ Settings are in `BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg` afte
 | `Show prompt when locked` | On | Shows the prompt and highlight on a chart locked with a hammer |
 | `Compass points` | `16` | Under `Tools`, choose 8, 16 or 32 directions for `Search area` to snap to |
 | `Navigator fixes per tool` | `0` | Under `Tools`, show the latest 1 to 50 fixes from each instrument. Zero shows all fixes |
+| `Sort chart items` | `Oldest first` | Under `Tools`, the order within each group of `Chart items`: `Oldest first`, `A to Z` or `Newest first` |
 | `Favourite brushes` | Empty | Under `Tools`, stores the brushes you pin in `Draw` |
 | `Picture folders` | Empty | Under `Artwork`, folders to choose pictures from separated by `\|` (subfolders included; PNG, JPEG, GIF, BMP everywhere; WebP on Windows only) |
+| `Line outlines` | On | Gives lines, arrows and marks a thin black edge so they stand out from the paper |
 | `Tools on game charts` | On | Lets the chart key open vanilla game charts for custom charting |
 | `Enable map menu` | Off | Adds the `Map` menu, which reveals auto-detected vanilla, [Scrambled Seas](https://github.com/NANDbrew/scrambled-seas), and [Terra Incognita](https://github.com/FluffyJesus/Terra_Incognita) islands, plus `Trade winds`, `Border Expander winds`, and `Climate winds` |
 | `Enable voyage menu` | On | Shows or hides the `Voyage` menu on the chart |
@@ -88,7 +90,7 @@ Settings are in `BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg` afte
 | `Spring track wind color` | Green | Recorded wind arrows in mid-spring |
 | `Summer track wind color` | Ochre | Recorded wind arrows in midsummer |
 | `Autumn track wind color` | Orange | Recorded wind arrows in mid-autumn |
-| `Navigator fix color` | Purple | The colour of Voyage Recorder navigator fixes |
+| `Navigator fix color` | Purple | The colour of Voyage Recorder navigator fixes and the navigator's track |
 | `Hide coordinates` | Off | Hides latitude and longitude coordinates on the grid and in inspectors |
 | `Hide time readouts` | Off | Hides estimated passage time readouts on measure lines, kept lines, and routes |
 | `Hide distances` | Off | Hides distance readouts (`nm`) on measure lines, kept lines, and routes while leaving bearings visible |

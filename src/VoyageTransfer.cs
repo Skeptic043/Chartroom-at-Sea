@@ -16,7 +16,7 @@ namespace ChartroomAtSea
                 // An undo in a file must never remove a mark already on this parchment.
                 result.Undone.Clear();
                 result.Keys = null;
-                if (result.Points.Count + result.Ports.Count + result.Fixes.Count + result.Missions.Count +
+                if (result.Points.Count + result.Ports.Count + result.Fixes.Count + result.Legs.Count + result.Missions.Count +
                     result.Notes.Count + result.Visits.Count + result.Landfalls.Count == 0)
                     throw new FormatException("No recorded positions or discoveries found.");
                 return result;

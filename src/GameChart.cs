@@ -38,6 +38,7 @@ namespace ChartroomAtSea
         private GoPointer lockedPointer;
         private Vector3 normalScale;
         private Vector3 normalPosition;
+        private static Mesh raisedSheet;
 
         public Transform Surface { get; private set; }
         public int ItemId => saveable ? saveable.instanceId : 0;
@@ -117,6 +118,12 @@ namespace ChartroomAtSea
 
         private void LateUpdate()
         {
+            // Raised as a sea chart's layers are, but still under the game's ink.
+            if (Surface && !ReferenceEquals(ChartMode.Current, this))
+            {
+                if (!raisedSheet) raisedSheet = ChartParchment.RaisedQuad(Vector2.zero);
+                ChartParchment.Raise(Surface, raisedSheet, Vector3.one, -normalPosition.z / Mathf.Max(0.02f, Mathf.Abs(printed.lossyScale.z)));
+            }
             if (!Plugin.ChartKey.Value.IsDown() || ReferenceEquals(ChartMode.Current, this) || Time.timeScale <= 0f || GameState.inCursorMenu
                 || !Usable) return;
             // Held in the hand, or lying somewhere (or nailed up) and looked at with nothing in the hand.
@@ -159,8 +166,11 @@ namespace ChartroomAtSea
         }
 
         // Closed, the sheet is the square print; open, it is as tall as a sea chart's sheet on the print's width.
-        public void Spread(bool open) =>
+        public void Spread(bool open)
+        {
+            if (open && Surface) Surface.GetComponent<MeshFilter>().sharedMesh = printed.GetComponent<MeshFilter>().sharedMesh;
             ChartRenderer.Widen(ref texture, material, Surface, normalScale, normalPosition, open, SheetLayout.Height, Vector3.one);
+        }
 
         /// <summary>The game's own chart keeps the game's size.</summary>
         public void Resize() { }

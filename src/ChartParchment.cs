@@ -41,7 +41,72 @@ namespace ChartroomAtSea
         public void Spread(bool open)
         {
             ChartRenderer.Widen(ref texture, material, Surface, normalScale * size, normalPosition * size, open);
+            if (open && Surface) Surface.GetComponent<MeshFilter>().sharedMesh = flatSheet;
+            layeredAt = 0;
             UpdateBackground();
+        }
+
+        // The paper's flat middle in its mesh, and how far apart the closed chart's layers lie, in metres.
+        private const float PaperFront = -0.0074f, LayerGap = 0.002f;
+        private float layeredAt;
+        private Mesh flatSheet;
+        private static Mesh raisedSheet;
+
+        /// <summary>
+        /// Keeps the closed chart's ocean and ink the same real distance off the paper at any size, as an inventory slot
+        /// shrinks the item to about a fifth.
+        /// </summary>
+        private void LayLayers()
+        {
+            float scale = Mathf.Max(0.02f, Mathf.Abs(transform.lossyScale.z));
+            if (Mathf.Approximately(scale, layeredAt) || !Surface || ReferenceEquals(ChartMode.Current, this)) return;
+            layeredAt = scale;
+            if (!raisedSheet) raisedSheet = RaisedQuad(new Vector2(normalPosition.x / normalScale.x, normalPosition.y / normalScale.y));
+            float paper = -PaperFront * size, gap = LayerGap / scale;
+            Raise(Surface, raisedSheet, normalScale * size, paper + 2 * gap);
+            if (oceanQuad) Raise(oceanQuad, raisedSheet, normalScale * size, paper + gap);
+        }
+
+        /// <summary>
+        /// ItemRigidbody.LateUpdate postfix. The game puts an item at the middle of its inventory slot's see-through
+        /// panel. Far from the map's middle the item's position is rounded by several millimetres and the panel's is
+        /// not, so the panel kept passing in front of the flat chart's paper. This brings the chart straight towards the
+        /// inventory's camera, clear of the panel and still centred on it. In VR the slots hang from the hand instead.
+        /// </summary>
+        internal void StandOffSlot(ItemRigidbody body)
+        {
+            var slot = body.GetCurrentInventorySlot();
+            if (!slot) return;
+            Vector3 at = body.transform.position;
+            var eye = slot.root.Find("UI camera");
+            transform.position = at + (eye ? (eye.position - at).normalized : -transform.forward) * 0.03f;
+        }
+
+        /// <summary>
+        /// Lays a layer over the thing it hangs under by its mesh, not its position. Everything hangs under Sailwind's
+        /// shifting world, tens of kilometres away, and each position is rounded at that distance: several millimetres
+        /// far from the map's middle. Layers at their own positions rounded apart and flickered through each other as
+        /// they moved; at one position they all round alike.
+        /// </summary>
+        internal static void Raise(Transform layer, Mesh raised, Vector3 scale, float height)
+        {
+            layer.GetComponent<MeshFilter>().sharedMesh = raised;
+            layer.localPosition = Vector3.zero;
+            layer.localScale = new Vector3(scale.x, scale.y, height);
+        }
+
+        /// <summary>Unity's quad moved sideways, and one unit out, so its depth scale is its height.</summary>
+        internal static Mesh RaisedQuad(Vector2 shift)
+        {
+            Vector3 Corner(float x, float y) => new Vector3(x + shift.x, y + shift.y, -1f);
+            var mesh = new Mesh { name = "raised chart sheet", hideFlags = HideFlags.HideAndDontSave };
+            mesh.vertices = new[] { Corner(-.5f, -.5f), Corner(.5f, -.5f), Corner(-.5f, .5f), Corner(.5f, .5f) };
+            mesh.uv = new[] { new Vector2(0, 0), new Vector2(1, 0), new Vector2(0, 1), new Vector2(1, 1) };
+            mesh.normals = new[] { Vector3.back, Vector3.back, Vector3.back, Vector3.back };
+            mesh.tangents = new[] { new Vector4(1, 0, 0, -1), new Vector4(1, 0, 0, -1), new Vector4(1, 0, 0, -1), new Vector4(1, 0, 0, -1) };
+            mesh.triangles = new[] { 0, 3, 1, 3, 0, 2 };
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         /// <summary>
@@ -145,6 +210,7 @@ namespace ChartroomAtSea
                 texture = ChartRenderer.CreateTexture();
                 normalScale = Surface.localScale;
                 normalPosition = Surface.localPosition;
+                flatSheet = Surface.GetComponent<MeshFilter>().sharedMesh;
                 var renderer = Surface.GetComponent<Renderer>();
                 material = InkMaterial(renderer.sharedMaterial, texture);
                 depth = AddDepth(Surface, renderer.sharedMaterial, texture);
@@ -291,9 +357,8 @@ namespace ChartroomAtSea
             // Closed: span the flat sheet inside the torn rim using the feathered-edge ocean texture.
             // Open: hide the backing quad so ChartRenderer draws the crisp ocean clipped to the exact Map viewport.
             bool show = !Rolled && !ReferenceEquals(ChartMode.Current, this) && PaperTheme.HasBackground;
-            oceanQuad.localPosition = normalPosition * size + new Vector3(0f, 0f, 0.0006f * size);
-            oceanQuad.localScale = normalScale * size;
             oceanQuad.gameObject.SetActive(show);
+            LayLayers();
         }
 
         internal bool CanQuickOpen => sold && Surface && Chart != null;
@@ -317,6 +382,7 @@ namespace ChartroomAtSea
             if (sold && held && !wasHeld && ItemId > 0) DesktopSync.NotifyActiveParchment(ItemId);
             wasHeld = held;
             Resize();
+            LayLayers();
             if (ReferenceEquals(ChartMode.Current, this))
             {
                 // Open: no highlight around it.

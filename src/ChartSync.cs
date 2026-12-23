@@ -13,7 +13,7 @@ namespace ChartroomAtSea
         {
             "features", "savedRoutes", "track", "measures", "winds", "searches",
             "segments", "drPositions", "notes", "imageAssets", "artwork", "strokes",
-            "comparisons", "navigatorFixes"
+            "comparisons", "navigatorFixes", "navigatorTrack"
         };
 
         public static readonly string[] SetLists = { "visits", "dismissedNotes", "dismissedFixes" };
@@ -78,6 +78,9 @@ namespace ChartroomAtSea
         {
             // An absent collection is not a request to erase all of its items.
             if (desktopChart?.Arr("route") == null) return null;
+            // A desktop from before the navigator's track leaves it out, so the parchment keeps its own.
+            if (!desktopChart.ContainsKey("navigatorTrack"))
+                desktopChart = new Dictionary<string, object>(desktopChart) { ["navigatorTrack"] = chart.ToJson().Arr("navigatorTrack") };
             foreach (string key in ItemLists) if (desktopChart.Arr(key) == null) return null;
             foreach (string key in SetLists) if (desktopChart.Arr(key) == null) return null;
             var content = chart.ToJson();
