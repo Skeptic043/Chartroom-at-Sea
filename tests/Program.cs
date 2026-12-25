@@ -1179,6 +1179,8 @@ namespace ChartroomAtSea.Tests
             Check(copy.BoatIds.SequenceEqual(new[] { "vanilla/dhow", "no-such/boat", "hms-leopard/leopard" }), "boats lost, including one only desktop knows: " + string.Join(",", copy.BoatIds));
             var map = MapOf(chart);
             var row = BoatCatalog.Row(feature.BoatIds, 700, 600, 0, chart.Zoom);
+            var additions = BoatCatalog.Row(new[] { "coastal-craft/lemsteraak", "harun/harun-al-rashid" }, 700, 600, 0, chart.Zoom);
+            Check(additions.Select(pair => pair.Key.Name).SequenceEqual(new[] { "Lemsteraak", "Harun al-Rashid" }), "mod boat markers missing or out of order");
             var leopard = row[1].Value;
             Check(leopard.X > 700 && row[0].Value.Right < leopard.X, "boats not in a row to the right");
             Check(chart.Hits(map, leopard.CenterX, leopard.CenterY).FirstOrDefault() == feature.Id, "clicking a boat missed its place");
