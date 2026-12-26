@@ -1179,8 +1179,9 @@ namespace ChartroomAtSea.Tests
             Check(copy.BoatIds.SequenceEqual(new[] { "vanilla/dhow", "no-such/boat", "hms-leopard/leopard" }), "boats lost, including one only desktop knows: " + string.Join(",", copy.BoatIds));
             var map = MapOf(chart);
             var row = BoatCatalog.Row(feature.BoatIds, 700, 600, 0, chart.Zoom);
-            var additions = BoatCatalog.Row(new[] { "coastal-craft/lemsteraak", "harun/harun-al-rashid" }, 700, 600, 0, chart.Zoom);
-            Check(additions.Select(pair => pair.Key.Name).SequenceEqual(new[] { "Lemsteraak", "Harun al-Rashid" }), "mod boat markers missing or out of order");
+            var additions = BoatCatalog.Row(new[] { "lowland-craft/statenjacht", "coastal-craft/lemsteraak", "harun/harun-al-rashid", "the-starling/starling" }, 700, 600, 0, chart.Zoom);
+            Check(additions.Select(pair => pair.Key.Name).SequenceEqual(new[] { "Statenjacht", "Lemsteraak", "Harun al-Rashid", "The Starling" }), "mod boat markers missing or out of order");
+            Check(BoatCatalog.Find("coastal-craft/lemsteraak").Provider == "Lowland Craft" && BoatCatalog.Find("lowland-craft/statenjacht").Provider == "Lowland Craft", "Lowland Craft provider mismatch");
             var leopard = row[1].Value;
             Check(leopard.X > 700 && row[0].Value.Right < leopard.X, "boats not in a row to the right");
             Check(chart.Hits(map, leopard.CenterX, leopard.CenterY).FirstOrDefault() == feature.Id, "clicking a boat missed its place");
@@ -1414,6 +1415,19 @@ namespace ChartroomAtSea.Tests
                 chart.Layers["secretIslands"] = chart.Layers["modHuelva"] = true;
                 shown = ChartMap.Islands(chart);
                 Check(shown.Any(p => p.Island.Secret) && shown.Any(p => p.Island.Id == "age-of-exploration/huelva"), "secret islands or Huelva missing with their switches on");
+                Check(!shown.Any(p => p.Island.Id == "cape-mercy/cape-mercy"), "Cape Mercy showed without its switch");
+                chart.Layers["modCapeMercy"] = true;
+                var capeMercy = ChartMap.Islands(chart).Single(p => p.Island.Id == "cape-mercy/cape-mercy");
+                Check(Math.Abs(capeMercy.Lon - -3) < 1e-4 && Math.Abs(capeMercy.Lat - 51) < 1e-4, "Cape Mercy is not where the mod puts it");
+                Check(capeMercy.Island.Shapes.Length == 2 && capeMercy.Island.Shapes[0].LayerKey == "modCapeMercyIce", "Cape Mercy ice shape missing");
+                Check(Triangulator.Triangulate(capeMercy.Island.Shapes[0].Rings[0]).Length > 0, "Cape Mercy ice outline failed to triangulate");
+                Check(Triangulator.Triangulate(capeMercy.Island.Shapes[1].Rings[0]).Length > 0, "Cape Mercy land outline failed to triangulate");
+                Check(IslandCatalog.Size(capeMercy.Island, chart.Layer) > IslandCatalog.Size(capeMercy.Island) == chart.Layer("modCapeMercyIce"), "ice size check");
+                chart.Layers["modCapeMercyIce"] = true;
+                Check(IslandCatalog.Size(capeMercy.Island, chart.Layer) > IslandCatalog.Size(capeMercy.Island), "enabled ice shape did not expand cull size");
+                chart.Layers["vanillaMap"] = false;
+                Check(ChartMap.Islands(chart).Select(p => p.Island.Id).OrderBy(id => id).SequenceEqual(new[] { "age-of-exploration/huelva", "cape-mercy/cape-mercy" }), "mod islands must show without Show map");
+                chart.Layers["vanillaMap"] = true;
 
                 // A location charting Dragon Cliffs replaces the map's Dragon Cliffs, unless locations are hidden.
                 var cliffs = chart.AddLocation(1, 1); cliffs.Name = "Dragon Cliffs";

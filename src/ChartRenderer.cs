@@ -667,8 +667,9 @@ namespace ChartroomAtSea
             foreach (var placed in ChartMap.Islands(chart))
             {
                 chart.ToSheet(map, placed.Lon, placed.Lat, out double x, out double y);
+                float cullReach = IslandCatalog.Size(placed.Island, chart.Layer) * (float)chart.Zoom;
                 float reach = IslandCatalog.Size(placed.Island) * (float)chart.Zoom;
-                if (x + reach < map.X || x - reach > map.Right || y + reach < map.Y || y - reach > map.Top) continue;
+                if (x + cullReach < map.X || x - cullReach > map.Right || y + cullReach < map.Y || y - cullReach > map.Top) continue;
                 DrawIsland(fills, chart, map, placed.Island, placed.Lon, placed.Lat);
                 // Zoomed far out an island is a speck, so it gets a dot to find it by, and its name at every zoom.
                 if (reach < 5 * S) fills.Circle(new Vector2((float)x, (float)y), 2.2f * S, Color(Ink.LandEdge));
@@ -1430,7 +1431,9 @@ namespace ChartroomAtSea
         {
             foreach (var shape in island.Shapes)
             {
-                var ink = Fade(Color(shape.Kind == 1 ? Ink.Town : shape.Kind == 2 ? Ink.Rock : Ink.Land), alpha);
+                if (shape.LayerKey != null && !chart.Layer(shape.LayerKey)) continue;
+                var ink = Fade(Color(shape.Kind == 1 ? Ink.Town : shape.Kind == 2 ? Ink.Rock : shape.Kind == 3 ? Ink.Ice : Ink.Land), alpha);
+                var edge = Fade(Color(shape.Kind == 3 ? Ink.IceEdge : Ink.LandEdge), alpha);
                 for (int r = 0; r < shape.Rings.Length; r++)
                 {
                     var ring = shape.Rings[r];
@@ -1440,7 +1443,7 @@ namespace ChartroomAtSea
                     for (int o = 0; o < shape.Rings.Length && !hole; o++)
                         if (o != r && ring.Length >= 2 && Triangulator.Contains(shape.Rings[o], ring[0], ring[1])) hole = true;
                     fills.Polygon(ring, IslandTriangles(ring), chart, map, lon, lat, hole ? Fade(Color(Ink.Halo), alpha) : ink, scale);
-                    fills.Outline(ring, chart, map, lon, lat, 2.2f, Fade(Color(Ink.LandEdge), alpha), scale);
+                    fills.Outline(ring, chart, map, lon, lat, 2.2f, edge, scale);
                 }
             }
         }
@@ -1704,6 +1707,8 @@ namespace ChartroomAtSea
                 case Ink.LandEdge: return new Color(InkColor.r, InkColor.g, InkColor.b, 240f / 255f);
                 case Ink.Town: return new Color32(92, 66, 38, 200);
                 case Ink.Rock: return new Color32(70, 64, 56, 190);
+                case Ink.Ice: return new Color32(218, 236, 248, 190);
+                case Ink.IceEdge: return new Color32(105, 138, 160, 210);
                 case Ink.Halo: return TintPaper(new Color32(222, 204, 166, 225));
                 case Ink.Paper: return TintPaper(new Color32(226, 210, 172, 250));
                 // Behind map labels: a thin, half-clear wash of parchment, enough to lift a label off a line without

@@ -13,10 +13,12 @@ namespace ChartroomAtSea
     {
         internal sealed class Shape
         {
-            /// <summary>0 land, 1 town, 2 rock, as Chartroom fills them.</summary>
+            /// <summary>0 land, 1 town, 2 rock, 3 ice, as Chartroom fills them.</summary>
             public readonly int Kind;
             public readonly float[][] Rings;
-            public Shape(int kind, float[][] rings) { Kind = kind; Rings = rings; }
+            /// <summary>Optional Map layer switch required to draw this shape.</summary>
+            public readonly string LayerKey;
+            public Shape(int kind, float[][] rings, string layerKey = null) { Kind = kind; Rings = rings; LayerKey = layerKey; }
         }
 
         internal sealed class Island
@@ -78,6 +80,7 @@ namespace ChartroomAtSea
         {
             foreach (var shape in island.Shapes)
             {
+                if (shape.LayerKey != null) continue;
                 int inside = 0;
                 foreach (var ring in shape.Rings)
                     if (Triangulator.Contains(ring, dLon, dLat)) inside++;
@@ -90,30 +93,54 @@ namespace ChartroomAtSea
 
         private static readonly Dictionary<Island, float> widths = new Dictionary<Island, float>();
 
-        /// <summary>The island's east-west extent in degrees.</summary>
+        /// <summary>The island's east-west extent in degrees (land shapes only).</summary>
         public static float Width(Island island)
         {
             if (widths.TryGetValue(island, out float width)) return width;
             float min = float.MaxValue, max = float.MinValue;
             foreach (var shape in island.Shapes)
+            {
+                if (shape.LayerKey != null) continue;
                 foreach (var ring in shape.Rings)
                     for (int i = 0; i + 1 < ring.Length; i += 2) { min = Math.Min(min, ring[i]); max = Math.Max(max, ring[i]); }
+            }
             return widths[island] = max - min;
         }
 
-        /// <summary>The island's larger extent in degrees.</summary>
+        /// <summary>The island's larger extent in degrees (land shapes only).</summary>
         public static float Size(Island island)
         {
             if (sizes.TryGetValue(island, out float size)) return size;
             float minX = float.MaxValue, maxX = float.MinValue, minY = float.MaxValue, maxY = float.MinValue;
             foreach (var shape in island.Shapes)
+            {
+                if (shape.LayerKey != null) continue;
                 foreach (var ring in shape.Rings)
                     for (int i = 0; i + 1 < ring.Length; i += 2)
                     {
                         minX = Math.Min(minX, ring[i]); maxX = Math.Max(maxX, ring[i]);
                         minY = Math.Min(minY, ring[i + 1]); maxY = Math.Max(maxY, ring[i + 1]);
                     }
+            }
             return sizes[island] = Math.Max(maxX - minX, maxY - minY);
+        }
+
+        /// <summary>The island's larger extent including any optional layer shapes currently enabled.</summary>
+        public static float Size(Island island, Func<string, bool> shapeShown)
+        {
+            if (shapeShown == null) return Size(island);
+            float minX = float.MaxValue, maxX = float.MinValue, minY = float.MaxValue, maxY = float.MinValue;
+            foreach (var shape in island.Shapes)
+            {
+                if (shape.LayerKey != null && !shapeShown(shape.LayerKey)) continue;
+                foreach (var ring in shape.Rings)
+                    for (int i = 0; i + 1 < ring.Length; i += 2)
+                    {
+                        minX = Math.Min(minX, ring[i]); maxX = Math.Max(maxX, ring[i]);
+                        minY = Math.Min(minY, ring[i + 1]); maxY = Math.Max(maxY, ring[i + 1]);
+                    }
+            }
+            return Math.Max(maxX - minX, maxY - minY);
         }
 
         public static Island Find(string id)

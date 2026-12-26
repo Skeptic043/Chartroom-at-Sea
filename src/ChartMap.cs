@@ -35,7 +35,7 @@ namespace ChartroomAtSea
         public static Func<List<TerraRoot>> TerraRoots = () => new List<TerraRoot>();
 
         /// <summary>The Map menu's switches, by desktop's layer names. They all start off.</summary>
-        public static readonly string[] Layers = { "vanillaMap", "secretIslands", "modBottleneck", "modHuelva", "modTamarack", "terraIncognita", "tradeWinds", "expandedWinds", "climateWinds" };
+        public static readonly string[] Layers = { "vanillaMap", "secretIslands", "modBottleneck", "modCapeMercy", "modCapeMercyIce", "modHuelva", "modTamarack", "terraIncognita", "tradeWinds", "expandedWinds", "climateWinds" };
 
         /// <summary>Whether the Map menu is on (Enable map menu); while it is off nothing is drawn, whatever a chart's switches say.</summary>
         public static bool Enabled;
@@ -59,10 +59,11 @@ namespace ChartroomAtSea
 
         public static bool Reveals(ChartData chart, ChartSearch search)
         {
-            if (!Enabled || !chart.Layer("vanillaMap")) return false;
+            if (!Enabled) return false;
             var island = IslandCatalog.Find(search.IslandId) ?? IslandCatalog.ByName(search.Label);
-            return island != null && island.OnMap && !float.IsNaN(island.Lon) &&
-                (!island.Secret || chart.Layer("secretIslands")) && (island.LayerKey == null || chart.Layer(island.LayerKey)) &&
+            if (island == null || !island.OnMap || float.IsNaN(island.Lon)) return false;
+            if (island.LayerKey != null ? !chart.Layer(island.LayerKey) : !chart.Layer("vanillaMap")) return false;
+            return (!island.Secret || chart.Layer("secretIslands")) &&
                 (island.Number <= 0 || ScrambledOffset(island.Number) != null);
         }
 
@@ -75,19 +76,19 @@ namespace ChartroomAtSea
             var charted = new HashSet<string>();
             foreach (var feature in chart.Features)
                 if (chart.Shown(feature) && chart.OutlineOf(feature) is IslandCatalog.Island own) charted.Add(own.Id);
-            if (chart.Layer("vanillaMap"))
-                foreach (var island in IslandCatalog.All)
-                {
-                    if (!island.OnMap || float.IsNaN(island.Lon) || charted.Contains(island.Id)) continue;
-                    if (island.Secret && !chart.Layer("secretIslands")) continue;
-                    if (island.LayerKey != null && !chart.Layer(island.LayerKey)) continue;
-                    var moved = island.Number > 0 ? ScrambledOffset(island.Number) : new GeoPoint(0, 0);
-                    if (moved == null) continue;
-                    var offset = moved.Value;
-                    // The Fire Fish Lagoon's islets and sandbars are drawn but not named; the lagoon's four towns carry its names.
-                    string name = island.Id.StartsWith("firefish/fire_fish_islands/", StringComparison.Ordinal) ? null : island.Name;
-                    placed.Add(new Placed { Island = island, Lon = island.Lon + offset.Lon, Lat = island.Lat + offset.Lat, Name = name });
-                }
+            bool vanilla = chart.Layer("vanillaMap");
+            foreach (var island in IslandCatalog.All)
+            {
+                if (!island.OnMap || float.IsNaN(island.Lon) || charted.Contains(island.Id)) continue;
+                if (island.LayerKey != null ? !chart.Layer(island.LayerKey) : !vanilla) continue;
+                if (island.Secret && !chart.Layer("secretIslands")) continue;
+                var moved = island.Number > 0 ? ScrambledOffset(island.Number) : new GeoPoint(0, 0);
+                if (moved == null) continue;
+                var offset = moved.Value;
+                // The Fire Fish Lagoon's islets and sandbars are drawn but not named; the lagoon's four towns carry its names.
+                string name = island.Id.StartsWith("firefish/fire_fish_islands/", StringComparison.Ordinal) ? null : island.Name;
+                placed.Add(new Placed { Island = island, Lon = island.Lon + offset.Lon, Lat = island.Lat + offset.Lat, Name = name });
+            }
             if (chart.Layer("terraIncognita"))
                 foreach (var root in TerraRoots())
                 {

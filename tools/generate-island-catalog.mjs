@@ -47,7 +47,7 @@ lines.push("        {");
 for (const island of ISLAND_CATALOG) {
   const shapes = island.shapes.map((shape) => {
     const rings = shape.rings.map((ring) => "new[] { " + ring.map(num).join(", ") + " }").join(", ");
-    return `new Shape(${shape.kind | 0}, new[] { ${rings} })`;
+    return `new Shape(${shape.kind | 0}, new[] { ${rings} }${shape.layerKey ? `, ${str(shape.layerKey)}` : ""})`;
   }).join(", ");
   const extra = [];
   if (island.sourceCenter) extra.push(`Lon = ${num(island.sourceCenter.lon)}, Lat = ${num(island.sourceCenter.lat)}`);

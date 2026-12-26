@@ -5,7 +5,7 @@ using System.Linq;
 
 namespace ChartroomAtSea
 {
-    internal enum Ink { Wash, Shade, Line, Grid, GridFine, Text, Muted, Accent, Land, LandEdge, Town, Rock, Halo, Paper, LabelHalo, NoteRed, NoteBlue, NoteGreen, Disabled, Sheet, ChartPaper, ToolGold, ToolPurple, ToolGrey, Dim }
+    internal enum Ink { Wash, Shade, Line, Grid, GridFine, Text, Muted, Accent, Land, LandEdge, Town, Rock, Ice, IceEdge, Halo, Paper, LabelHalo, NoteRed, NoteBlue, NoteGreen, Disabled, Sheet, ChartPaper, ToolGold, ToolPurple, ToolGrey, Dim }
 
     /// <summary>Something drawn on the sheet: a filled box, a frame, a line of text, a button, a text box or a check box.</summary>
     internal sealed class SheetElement
@@ -437,9 +437,11 @@ namespace ChartroomAtSea
                     // included), its secret islands, the mod islands, and Terra Incognita's.
                     Layer("Show map", "vanillaMap");
                     Layer("Secret islands", "secretIslands", true);
-                    Layer("Bottleneck Isle", "modBottleneck", true);
-                    Layer("Huelva", "modHuelva", true);
-                    Layer("Tamarack", "modTamarack", true);
+                    Layer("Bottleneck Isle", "modBottleneck");
+                    Layer("Cape Mercy", "modCapeMercy");
+                    Layer("Ice sheet", "modCapeMercyIce", true);
+                    Layer("Huelva", "modHuelva");
+                    Layer("Tamarack", "modTamarack");
                     // Only offered when this game has Terra Incognita islands to show.
                     if (ChartMap.TerraDetected) Layer("Terra Incognita islands", "terraIncognita");
                     else entries.Add(Check("Terra Incognita islands", null, false)); // drawn greyed, as it does nothing
