@@ -72,6 +72,7 @@ Settings are in `BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg` afte
 | `Enable map menu` | Off | Adds the `Map` menu, which reveals auto-detected vanilla, [Scrambled Seas](https://github.com/NANDbrew/scrambled-seas), and [Terra Incognita](https://github.com/FluffyJesus/Terra_Incognita) islands, plus `Show boats` (including [Ship Shuffle](https://github.com/Skeptic043/ship-shuffle) placements), `Trade winds`, `Border Expander winds`, and `Climate winds` |
 | `Map shows purchased boats` | On | Includes boats already bought when `Show boats` is on in the `Map` menu |
 | `Enable voyage menu` | On | Shows or hides the `Voyage` menu on the chart |
+| `Season calendar` | Climate | Choose `Climate` (day 0 is Winter 1) or `Realistic Skies` (day 0 is Autumn 1) for the Climate winds panel and recorded wind colours and filters. The panel keeps Climate dates for 365-day years |
 | `Climate winds colourblind` | Off | Draws `Climate winds` in ink opacity and thickness instead of the blue-to-red colour ramp |
 | `Tutorial seen` | Off | Set once the first-run tutorial prompt has been seen or dismissed (turn off to show it again) |
 | `Highlight color` | Dark red | The colour of selected items on the chart |

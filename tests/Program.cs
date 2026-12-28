@@ -2718,9 +2718,25 @@ namespace ChartroomAtSea.Tests
                 Check(mapMenu.Exists(e => e.Kind == SheetElement.Kinds.ClimateRamp), "Climate winds key ramp missing");
                 foreach (var e in mapMenu)
                     Check(e.Rect.X >= 0 && e.Rect.Y >= 0 && e.Rect.Right <= SheetLayout.Width && e.Rect.Top <= SheetLayout.Height, "Climate winds overlay overflowed sheet");
+
+                ChartWinds.RealisticSkiesCalendar = true;
+                var ui = new ChartUiState { MapMenu = true };
+                foreach (var (day, label) in new[] { (0, "Autumn"), (23, "Winter"), (46, "Spring"), (69, "Summer"), (92, "Autumn") })
+                {
+                    reloaded.ClimateDay = day;
+                    Check(SheetLayout.Build(reloaded, ui).Exists(e => e.Text == $"Day {day % 92} · {label} 1/23"),
+                        $"Realistic Skies panel season on day {day}");
+                    int season = ChartData.WindSeason(day * 24, 92, out float blend);
+                    Check(ChartData.Seasons[season] == label && blend == -0.5f, $"Recorded wind season on day {day}");
+                }
+                reloaded.ClimateDay = 81;
+                reloaded.Recording = new Dictionary<string, object> { ["climate"] = new Dictionary<string, object> { ["yearLength"] = 365.0 } };
+                Check(SheetLayout.Build(reloaded, ui).Exists(e => e.Text == "Day 81 · Spring 1/91"), "365-day panel must keep Climate dates");
+                Check(ChartData.WindSeason(80.5 * 24, 365, out float middle) == 2 && middle == 0, "Realistic Skies midsummer wind colour");
             }
             finally
             {
+                ChartWinds.RealisticSkiesCalendar = false;
                 ChartMap.Enabled = prevEnabled;
             }
         }

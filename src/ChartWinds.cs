@@ -185,9 +185,16 @@ namespace ChartroomAtSea
             return 0;
         }
 
+        public static bool RealisticSkiesCalendar { get; set; }
+
         private static readonly (string Label, int Start)[] Climate92 =
         {
             ("Winter", 0), ("Spring", 23), ("Summer", 46), ("Autumn", 69)
+        };
+
+        private static readonly (string Label, int Start)[] RealisticSkies92 =
+        {
+            ("Autumn", 0), ("Winter", 23), ("Spring", 46), ("Summer", 69)
         };
 
         private static readonly (string Label, int Start)[] Climate365 =
@@ -198,7 +205,7 @@ namespace ChartroomAtSea
         public static SeasonInfo SeasonAt(int day, int yearLength)
         {
             int year = yearLength == 365 ? 365 : 92;
-            var starts = year == 365 ? Climate365 : Climate92;
+            var starts = year == 365 ? Climate365 : RealisticSkiesCalendar ? RealisticSkies92 : Climate92;
             int doy = ((day % year) + year) % year;
             int index = starts.Length - 1;
             for (int i = 0; i < starts.Length; i++)

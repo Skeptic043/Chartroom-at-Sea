@@ -17,7 +17,7 @@ namespace ChartroomAtSea
     {
         public const string Guid = "com.skeptic043.sailwind.chartroomatsea";
         public const string Name = "Chartroom at Sea";
-        public const string Version = "0.10.4";
+        public const string Version = "0.10.5";
 
         internal static ManualLogSource Log;
         internal static Plugin Instance;
@@ -240,6 +240,16 @@ namespace ChartroomAtSea
             MapIncludePurchasedBoats.SettingChanged += (_, __) => { GameWorld.ClearBoatCache(); RedrawAllParchments(); };
             VoyageMenu = Config.Bind("Chart", "Enable voyage menu", true,
                 new ConfigDescription("Shows the Voyage menu on the chart for Voyage Recorder tracks and voyage comparisons.", null, new ConfigurationManagerAttributes { Order = 99 }));
+            const string realisticSkies = "Realistic Skies";
+            var calendar = Config.Bind("Chart", "Season calendar", "Climate",
+                new ConfigDescription("Choose season names and recorded wind colours. Day 0 is Winter 1 in Climate or Autumn 1 in Realistic Skies. The Climate winds panel keeps Climate dates for 365-day years.",
+                    new AcceptableValueList<string>("Climate", realisticSkies), new ConfigurationManagerAttributes { Order = 98 }));
+            ChartWinds.RealisticSkiesCalendar = calendar.Value == realisticSkies;
+            calendar.SettingChanged += (_, __) =>
+            {
+                ChartWinds.RealisticSkiesCalendar = calendar.Value == realisticSkies;
+                RedrawAllParchments();
+            };
             ClimateWindsColourblind = Config.Bind("Chart", "Climate winds colourblind", false,
                 new ConfigDescription("Draws Climate winds in ink opacity and thickness instead of the blue-to-red colour ramp.", null, new ConfigurationManagerAttributes { Order = 98 }));
             TutorialSeen = Config.Bind("Chart", "Tutorial seen", false,

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.5
+
+### New
+- Added the `Season calendar` setting in the config under `Chart`, allowing you to swap between [Climate](https://github.com/bryon82/SailwindClimate) and [Realistic Skies (Fluffy's Fork)](https://github.com/FluffyJesus/Realistic-Skies) calendars (thanks to Trepnick on Discord for the suggestion)
+
 ## 0.10.4
 
 ### New

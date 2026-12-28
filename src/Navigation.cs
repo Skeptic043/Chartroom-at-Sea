@@ -128,7 +128,8 @@ namespace ChartroomAtSea
             if (!hours.HasValue) return -1;
             double day = hours.Value / 24;
             int whole = (int)Math.Floor(day);
-            var season = ChartWinds.SeasonAt(whole, year);
+            // Only the Climate panel keeps the 365-day calendar when Realistic Skies is selected.
+            var season = ChartWinds.SeasonAt(whole, ChartWinds.RealisticSkiesCalendar ? 92 : year);
             blend = (float)((season.SeasonDay - 1 + (day - whole)) / season.SeasonLength - 0.5);
             return Array.IndexOf(Seasons, season.Label);
         }
