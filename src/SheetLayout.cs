@@ -445,6 +445,7 @@ namespace ChartroomAtSea
                     // Only offered when this game has Terra Incognita islands to show.
                     if (ChartMap.TerraDetected) Layer("Terra Incognita islands", "terraIncognita");
                     else entries.Add(Check("Terra Incognita islands", null, false)); // drawn greyed, as it does nothing
+                    Layer("Show boats", "mapBoats");
                     Layer("Trade winds", "tradeWinds");
                     Layer("Border Expander winds", "expandedWinds", true);
                     Layer("Climate winds", "climateWinds");
@@ -1162,7 +1163,8 @@ namespace ChartroomAtSea
 
         private static float FixInspector(List<SheetElement> list, ChartData chart, ChartUiState ui, ChartNavigatorFix fix, float x, float top, float w)
         {
-            top = InspectorHeading(list, chart, x, top, w, "Navigator fix", fix.Tool, false, lockable: false);
+            string subtitle = fix.Session.Length > 0 ? fix.Session + " · " + fix.Tool : fix.Tool;
+            top = InspectorHeading(list, chart, x, top, w, "Navigator fix", subtitle, false, lockable: false);
             if (chart.SelectedFixes().Count == chart.Selection.Count && chart.Selection.Count > 0)
             {
                 if (chart.Selection.Count > 1)
@@ -1358,7 +1360,7 @@ namespace ChartroomAtSea
                     return first.Length > 0 ? first : "Note";
                 case ChartDr d: return d.Label.Length > 0 ? d.Label : "DR position";
                 case ChartTrackPoint tp: return !string.IsNullOrEmpty(tp.Name) ? tp.Name : tp.Source == "plotted" ? "Plotted position" : tp.Source == "manual" ? "Manual position" : tp.Day.Length > 0 ? "Mark · Day " + tp.Day : "Recorded mark";
-                case ChartNavigatorFix fix: return "Fix · " + fix.Tool + (fix.Day.Length > 0 ? " D-" + fix.Day : "");
+                case ChartNavigatorFix fix: return fix.Session.Length > 0 ? "Fix · " + fix.Session : "Fix · " + fix.Tool + (fix.Day.Length > 0 ? " D-" + fix.Day : "");
                 case ChartNavigatorLeg leg: return leg.Name.Length > 0 ? leg.Name : "Leg · D-" + leg.Day + " " + leg.Time;
                 default: return "";
             }

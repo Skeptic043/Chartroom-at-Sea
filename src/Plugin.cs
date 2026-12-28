@@ -12,11 +12,12 @@ namespace ChartroomAtSea
     [BepInDependency(FoundLoot.WrecksId, BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency(FoundLoot.BarrelsId, BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency(RadRefinementsCompat.PluginId, BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("com.johngilb.blackbox", BepInDependency.DependencyFlags.SoftDependency)]
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Guid = "com.skeptic043.sailwind.chartroomatsea";
         public const string Name = "Chartroom at Sea";
-        public const string Version = "0.9.20";
+        public const string Version = "0.10.4";
 
         internal static ManualLogSource Log;
         internal static Plugin Instance;
@@ -43,6 +44,8 @@ namespace ChartroomAtSea
         internal static ConfigEntry<string> PictureFolders;
         /// <summary>Shows the Map menu, whose layers reveal where things really are. Off by default.</summary>
         internal static ConfigEntry<bool> MapMenu;
+        /// <summary>Includes purchased boats when the Map menu's Show boats layer is on.</summary>
+        internal static ConfigEntry<bool> MapIncludePurchasedBoats;
         internal static ConfigEntry<bool> GameCharts;
         /// <summary>Shows the Voyage menu for Voyage Recorder tracks and voyage comparisons. On by default.</summary>
         internal static ConfigEntry<bool> VoyageMenu;
@@ -126,6 +129,56 @@ namespace ChartroomAtSea
             return true;
         }
 
+        private void RegisterBlackBox()
+        {
+            var box = BlackBoxReports.BlackBoxClient.Register(Guid);
+            // Picture folders can contain local filesystem paths, so exclude them from public reports.
+            box.IncludeConfig(Config, "Artwork.Picture folders");
+            box.AddSummary(() =>
+            {
+                int count = 0, following = 0;
+                foreach (var c in Store.All)
+                {
+                    count++;
+                    if (c.FollowLive) following++;
+                }
+                return "version " + Version +
+                    ", charts: " + count +
+                    ", followLive: " + following +
+                    ", chartOpen: " + (ChartMode.Current != null) +
+                    ", mapMenu: " + (MapMenu != null && MapMenu.Value) +
+                    ", mapPurchasedBoats: " + (MapIncludePurchasedBoats != null && MapIncludePurchasedBoats.Value) +
+                    ", desktopSync: " + DesktopSync.IsEnabled + "/" + DesktopSync.IsConnected;
+            });
+            box.AddFile("state.txt", () =>
+            {
+                var sb = new System.Text.StringBuilder();
+                sb.AppendLine("Chartroom at Sea " + Version);
+                sb.AppendLine("Clock%: " + ChartData.ClockPercent.ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
+                sb.AppendLine("MapMenu: " + (MapMenu != null && MapMenu.Value));
+                sb.AppendLine("MapIncludePurchasedBoats: " + (MapIncludePurchasedBoats != null && MapIncludePurchasedBoats.Value));
+                sb.AppendLine("VoyageMenu: " + (VoyageMenu != null && VoyageMenu.Value));
+                sb.AppendLine("DesktopSync: enabled=" + DesktopSync.IsEnabled + " connected=" + DesktopSync.IsConnected);
+                sb.AppendLine("ChartOpen: " + (ChartMode.Current != null));
+                int index = 0;
+                foreach (var c in Store.All)
+                {
+                    sb.AppendLine("Chart[" + index + "]: features=" + c.Features.Count +
+                        " searches=" + c.Searches.Count +
+                        " track=" + c.Track.Count +
+                        " fixes=" + c.NavigatorFixes.Count +
+                        " legs=" + c.NavigatorTrack.Count +
+                        " notes=" + c.Notes.Count +
+                        " art=" + c.Art.Count +
+                        " followLive=" + c.FollowLive +
+                        " mapBoats=" + c.Layer("mapBoats") +
+                        " clock=" + c.MilesClock.ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
+                    index++;
+                }
+                return sb.ToString();
+            }, inSessions: true);
+        }
+
         private void Awake()
         {
             Log = Logger;
@@ -182,6 +235,9 @@ namespace ChartroomAtSea
             };
             MapMenu = Config.Bind("Chart", "Enable map menu", false,
                 new ConfigDescription("Adds the Map menu to the chart which shows options to display real map locations", null, new ConfigurationManagerAttributes { Order = 100 }));
+            MapIncludePurchasedBoats = Config.Bind("Chart", "Map shows purchased boats", true,
+                new ConfigDescription("Includes already-purchased boats on the Map menu's Show boats layer. Turn off to show only boats for sale.", null, new ConfigurationManagerAttributes { Order = 99 }));
+            MapIncludePurchasedBoats.SettingChanged += (_, __) => { GameWorld.ClearBoatCache(); RedrawAllParchments(); };
             VoyageMenu = Config.Bind("Chart", "Enable voyage menu", true,
                 new ConfigDescription("Shows the Voyage menu on the chart for Voyage Recorder tracks and voyage comparisons.", null, new ConfigurationManagerAttributes { Order = 99 }));
             ClimateWindsColourblind = Config.Bind("Chart", "Climate winds colourblind", false,
@@ -228,6 +284,7 @@ namespace ChartroomAtSea
                     c => ChartRenderer.SeasonalWind[index] = c, order: 40 - index);
             }
             NavigatorFixColor = BindColor("Chart", "Navigator fix color", ChartRenderer.DefaultNavigatorFix, "CREW MOD ONLY: Color of Voyage Recorder navigator fixes and the navigator's track.", c => ChartRenderer.NavigatorFixColor = c, order: 36);
+            RegisterBlackBox();
             GameWorld.Install();
             ChartShops.Install();
             VoyageFollower.Install(gameObject);

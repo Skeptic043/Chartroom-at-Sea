@@ -14,10 +14,10 @@ namespace ChartroomAtSea
 
         // Set on the template from the blank chart it is built from; copied to every parchment.
         public Mesh foldedMesh, unfoldedMesh;
-        public Vector3 foldedColliderSize;
-        private Vector3 unfoldedColliderSize, colliderCenter;
+        public Vector3 foldedColliderSize, unfoldedColliderSize, colliderCenter;
         // The paper's size as shown: its saved size lying or hanging, normal in the hand or the inventory.
         private float size = 1f;
+        private bool loaded;
 
         /// <summary>Rolled up: Sailwind keeps this in the item's saved amount, as it does for its own charts.</summary>
         public bool Rolled => amount > 0f;
@@ -118,6 +118,7 @@ namespace ChartroomAtSea
         /// </summary>
         public void Resize()
         {
+            if (!loaded) return;
             bool normal = held || ReferenceEquals(ChartMode.Current, this) || (itemRigidbodyC && itemRigidbodyC.GetCurrentInventorySlot());
             float target = normal ? 1f : Plugin.Store.Size(ItemId);
             if (target == size) return;
@@ -193,8 +194,15 @@ namespace ChartroomAtSea
             base.OnLoad();
             Surface = transform.Find(SurfaceName);
             SetUpSurface(Surface);
-            unfoldedColliderSize = GetComponent<BoxCollider>().size;
-            colliderCenter = GetComponent<BoxCollider>().center;
+            if (unfoldedColliderSize == Vector3.zero)
+            {
+                var box = GetComponent<BoxCollider>();
+                if (box)
+                {
+                    unfoldedColliderSize = box.size;
+                    colliderCenter = box.center;
+                }
+            }
             if (!sold && ChartShops.IsRolledSpawner(transform.parent)) amount = 1f;
             SetRolled(Rolled);
             if (Surface && !texture)
@@ -231,6 +239,8 @@ namespace ChartroomAtSea
                 }
                 UpdateBackground();
             }
+            loaded = true;
+            Resize();
             Redraw();
         }
 

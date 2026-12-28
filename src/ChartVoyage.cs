@@ -42,7 +42,7 @@ namespace ChartroomAtSea
     {
         public double? T, Utc, FixLat, FixLon;
         public double Error;
-        public string Source = "virtualcrew", Tool = "quadrant", Navigator = "", Day = "", Time = "", Sky = "", Boat = "";
+        public string Source = "virtualcrew", Tool = "quadrant", Session = "", Navigator = "", Day = "", Time = "", Sky = "", Boat = "";
         public bool ShowLabel = true, Hidden;
         public double? Course, Knots, WindFrom, WindKnots, WindSpeed;
 
@@ -50,9 +50,50 @@ namespace ChartroomAtSea
         public bool HasLon => FixLon.HasValue && !double.IsNaN(FixLon.Value);
 
         public string Key =>
-            Tool + "|" + (T ?? 0).ToString("F4", CultureInfo.InvariantCulture) + "|" +
-            (HasLat ? FixLat.Value.ToString("G17", CultureInfo.InvariantCulture) : "") + "|" +
-            (HasLon ? FixLon.Value.ToString("G17", CultureInfo.InvariantCulture) : "");
+            !string.IsNullOrEmpty(Session)
+                ? "session|" + Session
+                : Tool + "|" + (T ?? 0).ToString("F4", CultureInfo.InvariantCulture) + "|" +
+                  (HasLat ? FixLat.Value.ToString("G17", CultureInfo.InvariantCulture) : "") + "|" +
+                  (HasLon ? FixLon.Value.ToString("G17", CultureInfo.InvariantCulture) : "");
+
+        public static bool ShouldReplaceSession(ChartNavigatorFix existing, ChartNavigatorFix incoming)
+        {
+            if (existing == null) return true;
+            if (incoming == null) return false;
+            double existingT = existing.T ?? double.NaN;
+            double incomingT = incoming.T ?? double.NaN;
+            if (double.IsNaN(incomingT)) return false;
+            if (double.IsNaN(existingT)) return true;
+            bool existingHasUtc = existing.Utc.HasValue && existing.Utc.Value > 0;
+            bool incomingHasUtc = incoming.Utc.HasValue && incoming.Utc.Value > 0;
+            if (incomingT != existingT)
+            {
+                // The later recording wins: reloading an older save turns the game's clock back, and the sight is taken again.
+                if (existingHasUtc && incomingHasUtc && incoming.Utc.Value != existing.Utc.Value) return incoming.Utc.Value > existing.Utc.Value;
+                return incomingT > existingT;
+            }
+            // Equal game time: protect a complete fix from being replaced by a partial one.
+            bool existingComplete = existing.HasLat && existing.HasLon;
+            bool incomingComplete = incoming.HasLat && incoming.HasLon;
+            if (existingComplete && !incomingComplete) return false;
+            if (incomingComplete && !existingComplete) return true;
+            // Same game time and completeness: prefer the later recording timestamp where available.
+            if (existingHasUtc && incomingHasUtc) return incoming.Utc.Value > existing.Utc.Value;
+            if (incomingHasUtc && !existingHasUtc) return true;
+            return false;
+        }
+
+        public bool ApplyUpdateFrom(ChartNavigatorFix incoming)
+        {
+            if (!ShouldReplaceSession(this, incoming)) return false;
+            T = incoming.T; Utc = incoming.Utc; Day = incoming.Day; Time = incoming.Time;
+            Sky = incoming.Sky; Tool = incoming.Tool; Navigator = incoming.Navigator;
+            FixLat = incoming.FixLat; FixLon = incoming.FixLon;
+            Lat = incoming.Lat; Lon = incoming.Lon; Error = incoming.Error;
+            Boat = incoming.Boat; Course = incoming.Course; Knots = incoming.Knots;
+            WindFrom = incoming.WindFrom; WindKnots = incoming.WindKnots; WindSpeed = incoming.WindSpeed;
+            return true;
+        }
 
         public ChartNavigatorFix Copy() => (ChartNavigatorFix)Clone();
     }
@@ -137,6 +178,7 @@ namespace ChartroomAtSea
         public double Lat, Lon;
         public double? OffsetLat, OffsetLon;
         public bool Vanilla;
+        public string[] Boats;
     }
 
     internal sealed class VoyageLandfallEvent
@@ -146,6 +188,7 @@ namespace ChartroomAtSea
         public double Lat, Lon, IslandLat, IslandLon;
         public double? OffsetLat, OffsetLon;
         public bool Vanilla;
+        public string[] Boats;
     }
 
     internal sealed class VoyageMissionEvent
@@ -226,6 +269,15 @@ namespace ChartroomAtSea
             { "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW" };
 
         public static string CompassPoint(double deg) => Compass16[(int)Math.Round(NormalizeDeg(deg) / 22.5) % 16];
+
+        private static string[] StringsFrom(List<object> raw)
+        {
+            if (raw == null || raw.Count == 0) return null;
+            var items = new List<string>(raw.Count);
+            foreach (var entry in raw)
+                if (entry is string s && s.Trim().Length > 0) items.Add(s.Trim());
+            return items.Count > 0 ? items.ToArray() : null;
+        }
 
         private static bool Finite(double? v) => v.HasValue && !double.IsNaN(v.Value) && !double.IsInfinity(v.Value);
         private static bool ValidCoord(double? lat, double? lon) => Finite(lat) && Finite(lon) && lat.Value >= -90 && lat.Value <= 90 && lon.Value >= -180 && lon.Value <= 180;
@@ -376,7 +428,8 @@ namespace ChartroomAtSea
                                 IslandLat = iLat.Value, IslandLon = iLon.Value,
                                 OffsetLat = src != "terra-incognita" && Finite(oLat) && Finite(oLon) ? oLat : null,
                                 OffsetLon = src != "terra-incognita" && Finite(oLat) && Finite(oLon) ? oLon : null,
-                                Prefab = Clean(rec.Str("prefab"), 80), Yaw = rec.Int("yaw"), Vanilla = vanilla
+                                Prefab = Clean(rec.Str("prefab"), 80), Yaw = rec.Int("yaw"), Vanilla = vanilla,
+                                Boats = StringsFrom(rec.Arr("boats"))
                             });
                         }
                         continue;
@@ -389,12 +442,15 @@ namespace ChartroomAtSea
                         bool hasLon = Finite(fLon) && fLon.Value >= -360 && fLon.Value <= 360;
                         if (t.HasValue && tool.Length > 0 && (hasLat || hasLon) && Finite(err) && err.Value >= 0)
                         {
-                            result.Fixes.Add(new ChartNavigatorFix
+                            string sessionLabel = Clean(rec.Str("session"), 40);
+                            var parsed = new ChartNavigatorFix
                             {
-                                Id = ChartData.NewId("fix"),
+                                Id = sessionLabel.Length > 0 ? "fix-session-" + sessionLabel : ChartData.NewId("fix"),
                                 T = t, Utc = utc, Day = day, Time = time,
                                 Source = Clean(rec.Str("source", "virtualcrew"), 40),
-                                Tool = tool, Navigator = Clean(rec.Str("navigator"), 60),
+                                Tool = tool, Session = sessionLabel,
+                                Navigator = Clean(rec.Str("navigator"), 60),
+                                Sky = Clean(rec.Str("sky"), 40),
                                 FixLat = hasLat ? fLat : null, FixLon = hasLon ? fLon : null,
                                 Lat = hasLat ? fLat.Value : double.NaN, Lon = hasLon ? fLon.Value : double.NaN,
                                 Error = err.Value, Locked = true,
@@ -404,7 +460,14 @@ namespace ChartroomAtSea
                                 WindFrom = Finite(rec.Num("windFrom")) ? NormalizeDeg(rec.Num("windFrom").Value) : (double?)null,
                                 WindKnots = Finite(rec.Num("windKnots")) && rec.Num("windKnots").Value >= 0 ? rec.Num("windKnots") : null,
                                 WindSpeed = Finite(rec.Num("windSpeed")) && rec.Num("windSpeed").Value >= 0 ? rec.Num("windSpeed") : null
-                            });
+                            };
+                            int sameSession = sessionLabel.Length > 0 ? result.Fixes.FindIndex(old => old.Session == sessionLabel) : -1;
+                            if (sameSession >= 0)
+                            {
+                                if (ChartNavigatorFix.ShouldReplaceSession(result.Fixes[sameSession], parsed))
+                                    result.Fixes[sameSession] = parsed;
+                            }
+                            else result.Fixes.Add(parsed);
                         }
                         continue;
                     }
@@ -456,7 +519,8 @@ namespace ChartroomAtSea
                                 Day = day, Time = time, Lat = lat.Value, Lon = lon.Value,
                                 OffsetLat = Finite(oLat) && Finite(oLon) ? oLat : null,
                                 OffsetLon = Finite(oLat) && Finite(oLon) ? oLon : null,
-                                Vanilla = vanilla
+                                Vanilla = vanilla,
+                                Boats = StringsFrom(rec.Arr("boats"))
                             });
                         }
                         continue;
@@ -889,12 +953,25 @@ namespace ChartroomAtSea
                 }
             }
 
-            // New navigator fixes (deduped by navigatorFixKey and dismissedFixes).
+            // New or updated navigator fixes (deduped by navigatorFixKey and dismissedFixes; matching sessions refine in place).
             if (found.Fixes.Count > 0)
             {
+                var dismissed = new HashSet<string>(chart.DismissedFixes);
                 var known = new HashSet<string>(chart.DismissedFixes);
                 foreach (var f in chart.NavigatorFixes) known.Add(f.Key);
                 foreach (var f in found.Fixes)
+                {
+                    if (dismissed.Contains(f.Key)) continue;
+                    var existing = f.Session.Length > 0 ? chart.NavigatorFixes.Find(old => old.Session == f.Session) : null;
+                    if (existing != null)
+                    {
+                        if (existing.ApplyUpdateFrom(f))
+                        {
+                            chart.ApplyToHistory(s => s.NavigatorFixes.Find(old => old.Session == f.Session)?.ApplyUpdateFrom(f));
+                            changed = true;
+                        }
+                        continue;
+                    }
                     if (known.Add(f.Key))
                     {
                         chart.NavigatorFixes.Add(f);
@@ -903,6 +980,7 @@ namespace ChartroomAtSea
                         chart.Layers["navigatorFixes"] = true;
                         changed = true;
                     }
+                }
             }
 
             // New legs of the navigator's track.
@@ -930,7 +1008,8 @@ namespace ChartroomAtSea
                         Id = ChartData.NewId("feature"),
                         Name = visit.Port, Day = visit.Day, Time = visit.Time,
                         Lat = outline?.Lat ?? visit.Lat, Lon = outline?.Lon ?? visit.Lon,
-                        IslandId = catalogId, ShowIsland = outline.HasValue
+                        IslandId = catalogId, ShowIsland = outline.HasValue,
+                        BoatIds = BoatCatalog.MapGameBoats(visit.Boats)
                     };
                     if (visit.Island > 0)
                         f.Extra = new Dictionary<string, object>
@@ -973,6 +1052,7 @@ namespace ChartroomAtSea
                         Name = name, Day = visit.Day, Time = visit.Time,
                         Lat = outline?.Lat ?? visit.Lat, Lon = outline?.Lon ?? visit.Lon,
                         IslandId = catalogId, ShowIsland = outline.HasValue,
+                        BoatIds = BoatCatalog.MapGameBoats(visit.Boats),
                         Extra = new Dictionary<string, object> { ["discovery"] = disc }
                     };
                     chart.Features.Add(f);
@@ -1221,6 +1301,7 @@ namespace ChartroomAtSea
                 item["day"] = f.Day ?? ""; item["time"] = f.Time ?? "";
                 item["source"] = f.Source ?? "virtualcrew";
                 item["tool"] = f.Tool ?? "quadrant";
+                if (!string.IsNullOrEmpty(f.Session)) item["session"] = f.Session;
                 if (f.HasLat) item["lat"] = f.FixLat.Value;
                 if (f.HasLon) item["lon"] = f.FixLon.Value;
                 item["error"] = f.Error;
@@ -1351,14 +1432,14 @@ namespace ChartroomAtSea
                     Lat = fLat ?? double.NaN, Lon = fLon ?? double.NaN,
                     T = f.Num("t"), Utc = f.Num("utc"),
                     Day = Text(f, "day", 30), Time = Text(f, "time", 30),
-                    Source = Text(f, "source", 40), Tool = Text(f, "tool", 40),
+                    Source = Text(f, "source", 40), Tool = Text(f, "tool", 40), Session = Text(f, "session", 40),
                     Navigator = Text(f, "navigator", 60), Sky = Text(f, "sky", 40),
                     Error = Math.Max(0, f.Num("error") ?? 0),
                     ShowLabel = f.Bool("showLabel") ?? true, Hidden = f.Bool("hidden") ?? false,
                     Locked = true,
                     Boat = Text(f, "boat", 60), Course = f.Num("course"), Knots = f.Num("knots"),
                     WindFrom = f.Num("windFrom"), WindKnots = f.Num("windKnots"), WindSpeed = f.Num("windSpeed"),
-                    Extra = Rest(f, "id", "lat", "lon", "t", "utc", "day", "time", "source", "tool", "navigator", "sky", "error", "showLabel", "hidden", "boat", "course", "knots", "windFrom", "windKnots", "windSpeed")
+                    Extra = Rest(f, "id", "lat", "lon", "t", "utc", "day", "time", "source", "tool", "session", "navigator", "sky", "error", "showLabel", "hidden", "boat", "course", "knots", "windFrom", "windKnots", "windSpeed")
                 });
             }
 

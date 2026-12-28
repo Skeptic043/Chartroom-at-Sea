@@ -66,6 +66,12 @@ namespace ChartroomAtSea
             item.foldedMesh = foldable.foldedMesh;
             item.unfoldedMesh = foldable.unfoldedMesh;
             item.foldedColliderSize = foldable.foldedColSize;
+            var box = go.GetComponent<BoxCollider>();
+            if (box)
+            {
+                item.unfoldedColliderSize = box.size;
+                item.colliderCenter = box.center;
+            }
             UnityEngine.Object.DestroyImmediate(foldable);
             if (go.GetComponents<ShipItem>().Length != 1)
                 Plugin.Log.LogError("The sea chart still carries the blank chart's item component.");

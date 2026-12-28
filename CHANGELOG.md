@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.10.4
+
+### New
+- Added `Show boats` to the `Map` menu, which shows current locations for boats
+- Added `Map shows purchased boats` (on by default) to choose whether `Show boats` includes boats already bought
+- Port and landfall locations now automatically detect boats at an island when you arrive. Needs [Voyage Recorder](https://github.com/Skeptic043/sailwind-voyage-recorder) 0.5.6 or newer
+- Navigator fixes from [Virtual Crew](https://github.com/JohnGilb/SailwindVirtualCrew) 0.4.2 update in place as your navigator continues working
+- Added `Heerenjacht` and `Lemsteraak` from Lowland Craft to the boat library
+- Added `Cygnet`, `Ship's Cutter` and `Swan Cutter` from [Swan](https://github.com/Regnion/Swan-class_Sloop-of-War) to the boat library
+- Added [Black Box](https://github.com/JohnGilb/SailwindBlackBox) support
+
+### Fixed
+- Fixed enlarged sea charts sometimes loading without a click box, so they couldn't be picked up or opened (thanks StormCleric on Discord for the report and @JohnGilb for the diagnosis)
+- Trade wind arrows now use `Line outlines` so they stay visible against the chart background
+
 ## 0.9.20
 
 ### New

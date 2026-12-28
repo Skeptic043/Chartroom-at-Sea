@@ -577,6 +577,7 @@ namespace ChartroomAtSea
                 if (31 >= minLat - step && 31 <= maxLat + step) latitudes.Add(31);
             }
             float half = arrowLen / 2f, head = 7f * S, wing = 4f * S, width = 1.5f * S;
+            fills.BeginOutline();
             for (double lon = firstLon; lon <= maxLon; lon += step)
             {
                 foreach (double lat in latitudes)
@@ -591,12 +592,17 @@ namespace ChartroomAtSea
                     var centre = At(chart, map, lon, lat);
                     if (centre.x < map.X - arrowLen || centre.x > map.Right + arrowLen || centre.y < map.Y - arrowLen || centre.y > map.Top + arrowLen) continue;
                     var c = TradeWindColor(wind.Value.Zone);
-                    c.a *= 0.55f;
+                    c.a = LineOutlines ? 0.95f : c.a * 0.55f;
                     var tip = centre + dir * half;
+                    var left = tip - dir * head + perp * wing;
+                    var notch = tip - dir * (head * 0.75f);
+                    var right = tip - dir * head - perp * wing;
                     fills.Line(centre - dir * half, tip - dir * (head * 0.6f), width, c);
-                    fills.Quad(tip, tip - dir * head + perp * wing, tip - dir * (head * 0.75f), tip - dir * head - perp * wing, c);
+                    fills.Edge(c, tip, left, notch, right);
+                    fills.Quad(tip, left, notch, right, c);
                 }
             }
+            fills.EndOutline();
         }
 
         private static Color TradeWindColor(string zone)
@@ -664,6 +670,9 @@ namespace ChartroomAtSea
 
         private static void DrawMapIslands(MeshBuilder fills, ChartData chart, SheetRect map)
         {
+            var drawnBoatIslands = new HashSet<string>();
+            var drawnBoatNumbers = new HashSet<int>();
+            bool showMapBoats = ChartMap.Enabled && chart.Layer("mapBoats");
             foreach (var placed in ChartMap.Islands(chart))
             {
                 chart.ToSheet(map, placed.Lon, placed.Lat, out double x, out double y);
@@ -675,6 +684,36 @@ namespace ChartroomAtSea
                 if (reach < 5 * S) fills.Circle(new Vector2((float)x, (float)y), 2.2f * S, Color(Ink.LandEdge));
                 if (chart.Layer("labels") && placed.Name != null)
                     LabelWithHalo(placed.Name, (float)x, (float)y - Mathf.Max(reach / 2, 3 * S) - 3 * S, Ink.Text, TextAnchor.UpperCenter, faint: true, rank: ChartMap.NameRank(placed.Island));
+                if (showMapBoats && placed.Island.Number > 0 && !ChartMap.IsLagoonIslet(placed.Island) && drawnBoatNumbers.Add(placed.Island.Number))
+                {
+                    drawnBoatIslands.Add(placed.Island.Id);
+                    DrawBoatRow(fills, ChartMap.BoatsAtIsland(placed.Island.Number), x, y, chart.IslandHalfWidth(placed.Island), chart.Zoom);
+                }
+            }
+            if (!showMapBoats) return;
+            foreach (var pair in ChartMap.LiveBoats(chart))
+            {
+                var placed = pair.Key;
+                if (drawnBoatIslands.Contains(placed.Island.Id) || drawnBoatNumbers.Contains(placed.Island.Number)) continue;
+                chart.ToSheet(map, placed.Lon, placed.Lat, out double x, out double y);
+                double halfWidth = placed.Charted != null ? chart.IslandHalfWidth(placed.Island) : 0;
+                if (x + halfWidth + 200 * S < map.X || x - 200 * S > map.Right || y + 100 * S < map.Y || y - 100 * S > map.Top) continue;
+                // On an island the player charted, the live boats follow the ones marked there.
+                var marked = placed.Charted != null && chart.Layer("boats") ? placed.Charted.BoatIds : new string[0];
+                DrawBoatRow(fills, pair.Value, x, y, halfWidth, chart.Zoom, marked);
+            }
+        }
+
+        private static void DrawBoatRow(MeshBuilder fills, string[] boatIds, double x, double y, double halfWidth, double zoom, string[] marked = null)
+        {
+            if (boatIds == null || boatIds.Length == 0) return;
+            var ids = new List<string>(marked ?? new string[0]);
+            ids.AddRange(boatIds);
+            foreach (var boat in BoatCatalog.Row(ids.ToArray(), x, y, halfWidth, zoom))
+            {
+                if (marked != null && System.Array.IndexOf(marked, boat.Key.Id) >= 0) continue;
+                BoatCatalog.MarkerSize(boat.Key, out float markerWidth, out _);
+                DrawBoat(fills, boat.Key, boat.Value, false, 2.1f * Mathf.Clamp(boat.Value.W / (markerWidth * BoatCatalog.SheetPerScreen), 1, 3), false);
             }
         }
 
@@ -1344,7 +1383,7 @@ namespace ChartroomAtSea
 
                 if (fix.ShowLabel && chart.Layer("labels") && map.Contains(pt.x, pt.y))
                 {
-                    string lbl = fix.Day.Length > 0 ? "D-" + fix.Day + (fix.Time.Length > 0 ? " " + fix.Time : "") : fix.Tool;
+                    string lbl = fix.Session.Length > 0 ? fix.Session : (fix.Day.Length > 0 ? "D-" + fix.Day + (fix.Time.Length > 0 ? " " + fix.Time : "") : fix.Tool);
                     LabelWithHalo(lbl, pt.x + 8 * S, pt.y + 6 * S, selected ? Ink.Accent : Ink.Text, TextAnchor.LowerLeft, selected);
                 }
             }

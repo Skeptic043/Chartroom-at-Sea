@@ -69,7 +69,8 @@ Settings are in `BepInEx/config/com.skeptic043.sailwind.chartroomatsea.cfg` afte
 | `Picture folders` | Empty | Under `Artwork`, folders to choose pictures from separated by `\|` (subfolders included; PNG, JPEG, GIF, BMP everywhere; WebP on Windows only) |
 | `Line outlines` | On | Gives lines, arrows and marks a thin black edge so they stand out from the paper |
 | `Tools on game charts` | On | Lets the chart key open vanilla game charts for custom charting |
-| `Enable map menu` | Off | Adds the `Map` menu, which reveals auto-detected vanilla, [Scrambled Seas](https://github.com/NANDbrew/scrambled-seas), and [Terra Incognita](https://github.com/FluffyJesus/Terra_Incognita) islands, plus `Trade winds`, `Border Expander winds`, and `Climate winds` |
+| `Enable map menu` | Off | Adds the `Map` menu, which reveals auto-detected vanilla, [Scrambled Seas](https://github.com/NANDbrew/scrambled-seas), and [Terra Incognita](https://github.com/FluffyJesus/Terra_Incognita) islands, plus `Show boats` (including [Ship Shuffle](https://github.com/Skeptic043/ship-shuffle) placements), `Trade winds`, `Border Expander winds`, and `Climate winds` |
+| `Map shows purchased boats` | On | Includes boats already bought when `Show boats` is on in the `Map` menu |
 | `Enable voyage menu` | On | Shows or hides the `Voyage` menu on the chart |
 | `Climate winds colourblind` | Off | Draws `Climate winds` in ink opacity and thickness instead of the blue-to-red colour ramp |
 | `Tutorial seen` | Off | Set once the first-run tutorial prompt has been seen or dismissed (turn off to show it again) |

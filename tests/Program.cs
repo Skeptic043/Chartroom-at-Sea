@@ -128,6 +128,8 @@ namespace ChartroomAtSea.Tests
             Run("the premade found charts and found chart files read as charts", FoundChartFilesRead);
             Run("found charts have no recording and synced ops/replacements keep custom items", FoundChartsAndSyncPreserveItems);
             Run("charts of items the game no longer has are not saved", StorePrunesGoneItems);
+            Run("Virtual Crew 0.4.2 session fixes refine in place, survive reload, and stay dismissed", SessionFixesRefineAndPersist);
+            Run("live boats show on charted islands too, once and without repeats", LiveBoatsOnChartedIslands);
             Console.WriteLine(failures == 0 ? "All tests passed." : failures + " test(s) failed.");
             return failures == 0 ? 0 : 1;
         }
@@ -164,6 +166,134 @@ namespace ChartroomAtSea.Tests
             }
             Check(new FoundBag().Next(new List<string>(), n => 0) == null, "a chart came from nothing");
             Check(new FoundBag().Load("not json") != null, "unreadable order was accepted");
+        }
+
+        private static void SessionFixesRefineAndPersist()
+        {
+            var chart = new ChartData();
+            var first = ChartVoyage.ReadVoyageRecorder(
+                "{\"type\":\"fix\",\"day\":5,\"hour\":10.0,\"source\":\"virtualcrew\",\"tool\":\"quadrant\",\"session\":\"D5-Day-1\",\"navigator\":\"Tobias\",\"lat\":31.25,\"error\":0.75}\n");
+            Check(ChartVoyage.ApplyToChart(chart, first, firstRun: false), "first session fix should apply");
+            Check(chart.NavigatorFixes.Count == 1, "expected 1 session fix");
+            Check(chart.NavigatorFixes[0].Session == "D5-Day-1", "session label preserved");
+            Check(chart.NavigatorFixes[0].Key == "session|D5-Day-1", "session key used");
+
+            var second = ChartVoyage.ReadVoyageRecorder(
+                "{\"type\":\"fix\",\"day\":5,\"hour\":11.5,\"source\":\"virtualcrew\",\"tool\":\"star-finder\",\"session\":\"D5-Day-1\",\"navigator\":\"Tobias\",\"lat\":31.32,\"lon\":-4.61,\"error\":0.35}\n");
+            Check(ChartVoyage.ApplyToChart(chart, second, firstRun: false), "second sight in same session should refine in place");
+            Check(chart.NavigatorFixes.Count == 1, "same session must not duplicate fix");
+            Check(chart.NavigatorFixes[0].Tool == "star-finder", "custom instrument name updated");
+            Check(Math.Abs((chart.NavigatorFixes[0].FixLat ?? 0) - 31.32) < 0.001, "combined lat updated");
+            Check(Math.Abs((chart.NavigatorFixes[0].FixLon ?? 0) - (-4.61)) < 0.001, "combined lon updated");
+            Check(Math.Abs(chart.NavigatorFixes[0].Error - 0.35) < 0.001, "combined error updated");
+
+            var reloaded = ChartData.FromJson(chart.ToJson());
+            Check(reloaded.NavigatorFixes.Count == 1 && reloaded.NavigatorFixes[0].Session == "D5-Day-1", "session survives save/reload");
+
+            chart.DismissedFixes.Add("session|D5-Day-1");
+            chart.NavigatorFixes.Clear();
+            var third = ChartVoyage.ReadVoyageRecorder(
+                "{\"type\":\"fix\",\"day\":5,\"hour\":12.0,\"source\":\"virtualcrew\",\"tool\":\"chronometer\",\"session\":\"D5-Day-1\",\"navigator\":\"Tobias\",\"lat\":31.30,\"lon\":-4.60,\"error\":0.25}\n");
+            Check(!ChartVoyage.ApplyToChart(chart, third, firstRun: false), "dismissed session fix must stay dismissed");
+            Check(chart.NavigatorFixes.Count == 0, "dismissed session must not re-add");
+
+            // File parsing rejects older readings and protects complete fixes at equal game times.
+            var outOfOrder = ChartVoyage.ReadVoyageRecorder(
+                "{\"type\":\"fix\",\"utc\":1700000200,\"day\":6,\"hour\":12.0,\"source\":\"virtualcrew\",\"tool\":\"chronocompass\",\"session\":\"D6-Day-1\",\"navigator\":\"Tobias\",\"lat\":32.30,\"lon\":-5.60,\"error\":0.25}\n" +
+                "{\"type\":\"fix\",\"utc\":1700000150,\"day\":6,\"hour\":10.0,\"source\":\"virtualcrew\",\"tool\":\"quadrant\",\"session\":\"D6-Day-1\",\"navigator\":\"Tobias\",\"lat\":32.25,\"error\":0.75}\n" +
+                "{\"type\":\"fix\",\"utc\":1700000400,\"day\":6,\"hour\":12.0,\"source\":\"virtualcrew\",\"tool\":\"quadrant\",\"session\":\"D6-Day-1\",\"navigator\":\"Tobias\",\"lat\":32.99,\"error\":0.90}\n");
+            Check(outOfOrder.Fixes.Count == 1, "expected 1 parsed fix for D6-Day-1");
+            Check(Math.Abs((outOfOrder.Fixes[0].FixLat ?? 0) - 32.30) < 0.001, "older reading must not overwrite newer fix while parsing");
+            Check(outOfOrder.Fixes[0].HasLon && Math.Abs((outOfOrder.Fixes[0].FixLon ?? 0) - (-5.60)) < 0.001, "partial reading at equal time must not overwrite complete fix");
+
+            // Merging preserves ID and manual flags, prefers later utc on tie, and rejects older/partial downgrades.
+            var orderChart = new ChartData();
+            ChartVoyage.ApplyToChart(orderChart, ChartVoyage.ReadVoyageRecorder(
+                "{\"type\":\"fix\",\"utc\":1700000100,\"day\":7,\"hour\":10.0,\"source\":\"virtualcrew\",\"tool\":\"quadrant\",\"session\":\"D7-Day-1\",\"navigator\":\"Tobias\",\"lat\":33.25,\"error\":0.75}\n"), firstRun: false);
+            string origId = orderChart.NavigatorFixes[0].Id;
+            orderChart.NavigatorFixes[0].ShowLabel = false;
+            orderChart.NavigatorFixes[0].Hidden = true;
+            orderChart.NavigatorFixes[0].Unlisted = true;
+
+            // Equal time partial -> complete upgrades.
+            Check(ChartVoyage.ApplyToChart(orderChart, ChartVoyage.ReadVoyageRecorder(
+                "{\"type\":\"fix\",\"utc\":1700000100,\"day\":7,\"hour\":10.0,\"source\":\"virtualcrew\",\"tool\":\"star-finder\",\"session\":\"D7-Day-1\",\"navigator\":\"Tobias\",\"lat\":33.32,\"lon\":-6.61,\"error\":0.35}\n"), firstRun: false),
+                "complete reading at equal time should upgrade partial fix");
+            Check(orderChart.NavigatorFixes[0].Id == origId && !orderChart.NavigatorFixes[0].ShowLabel && orderChart.NavigatorFixes[0].Hidden && orderChart.NavigatorFixes[0].Unlisted,
+                "refinement preserves id and manual visibility flags");
+
+            // Equal time later utc (both complete) updates.
+            Check(ChartVoyage.ApplyToChart(orderChart, ChartVoyage.ReadVoyageRecorder(
+                "{\"type\":\"fix\",\"utc\":1700000250,\"day\":7,\"hour\":10.0,\"source\":\"virtualcrew\",\"tool\":\"chronocompass\",\"session\":\"D7-Day-1\",\"navigator\":\"Tobias\",\"lat\":33.35,\"lon\":-6.65,\"error\":0.20}\n"), firstRun: false),
+                "later utc at equal time should update complete fix");
+            // Equal time earlier utc is rejected.
+            Check(!ChartVoyage.ApplyToChart(orderChart, ChartVoyage.ReadVoyageRecorder(
+                "{\"type\":\"fix\",\"utc\":1700000150,\"day\":7,\"hour\":10.0,\"source\":\"virtualcrew\",\"tool\":\"chronocompass\",\"session\":\"D7-Day-1\",\"navigator\":\"Tobias\",\"lat\":33.01,\"lon\":-6.01,\"error\":0.99}\n"), firstRun: false),
+                "earlier utc at equal time must be rejected");
+            // Older game time is rejected.
+            Check(!ChartVoyage.ApplyToChart(orderChart, ChartVoyage.ReadVoyageRecorder(
+                "{\"type\":\"fix\",\"utc\":1700000050,\"day\":7,\"hour\":9.0,\"source\":\"virtualcrew\",\"tool\":\"chronocompass\",\"session\":\"D7-Day-1\",\"navigator\":\"Tobias\",\"lat\":30.00,\"lon\":-3.00,\"error\":1.00}\n"), firstRun: false),
+                "older game time must be rejected");
+            // Equal time partial is rejected.
+            Check(!ChartVoyage.ApplyToChart(orderChart, ChartVoyage.ReadVoyageRecorder(
+                "{\"type\":\"fix\",\"utc\":1700000999,\"day\":7,\"hour\":10.0,\"source\":\"virtualcrew\",\"tool\":\"quadrant\",\"session\":\"D7-Day-1\",\"navigator\":\"Tobias\",\"lat\":33.99,\"error\":0.50}\n"), firstRun: false),
+                "partial reading at equal time must not overwrite complete fix");
+
+            // Reloading an older save turns the game's clock back: the sight taken again replaces the abandoned one.
+            const string abandoned = "{\"type\":\"fix\",\"utc\":1700000100,\"day\":8,\"hour\":11.0,\"source\":\"virtualcrew\",\"tool\":\"chronocompass\",\"session\":\"D8-Day-1\",\"lat\":31,\"lon\":-4,\"error\":0.25}\n";
+            const string retaken = "{\"type\":\"fix\",\"utc\":1700009000,\"day\":8,\"hour\":10.5,\"source\":\"virtualcrew\",\"tool\":\"quadrant\",\"session\":\"D8-Day-1\",\"lat\":33,\"error\":0.5}\n";
+            var bothSights = ChartVoyage.ReadVoyageRecorder(abandoned + retaken).Fixes;
+            Check(bothSights.Count == 1 && bothSights[0].FixLat == 33, "a sight retaken after a reload must win while parsing");
+            var reloadChart = new ChartData();
+            ChartVoyage.ApplyToChart(reloadChart, ChartVoyage.ReadVoyageRecorder(abandoned), firstRun: false);
+            Check(ChartVoyage.ApplyToChart(reloadChart, ChartVoyage.ReadVoyageRecorder(retaken), firstRun: false) &&
+                reloadChart.NavigatorFixes[0].FixLat == 33 && !reloadChart.NavigatorFixes[0].HasLon, "a sight retaken after a reload must win on the chart");
+            Check(!ChartVoyage.ApplyToChart(reloadChart, ChartVoyage.ReadVoyageRecorder(abandoned), firstRun: false), "the abandoned sight must not come back");
+        }
+
+        private static void LiveBoatsOnChartedIslands()
+        {
+            bool enabled = ChartMap.Enabled;
+            var offset = ChartMap.ScrambledOffset;
+            var stationed = ChartMap.BoatsAtIsland;
+            try
+            {
+                ChartMap.Enabled = true;
+                ChartMap.ScrambledOffset = number => new GeoPoint(0, 0);
+                ChartMap.BoatsAtIsland = number => number == 1 ? new[] { "vanilla/dhow", "vanilla/brig" } : new string[0];
+                var chart = new ChartData();
+                chart.Layers["mapBoats"] = true;
+                var gold = IslandCatalog.Find("alankh/gold_rock_city");
+                Check(gold != null && gold.Number == 1, "Gold Rock City is island 1");
+                Check(ChartMap.LiveBoats(chart).Count(row => row.Key.Island.Number == 1) == 1, "uncharted island shows its boats");
+                var own = new ChartFeature { Id = ChartData.NewId("feature"), Name = "Gold Rock City", Lat = 12, Lon = 7, IslandId = gold.Id, ShowIsland = true, BoatIds = new[] { "vanilla/dhow" } };
+                chart.Features.Add(own);
+                var rows = ChartMap.LiveBoats(chart).Where(row => row.Key.Island.Number == 1).ToList();
+                Check(rows.Count == 1, "charted island shows its boats once, found " + rows.Count);
+                if (rows.Count != 1) return;
+                Check(rows[0].Key.Lat == 12 && rows[0].Key.Lon == 7, "boats sit beside the player's own island");
+                Check(rows[0].Value.SequenceEqual(new[] { "vanilla/brig" }), "a boat already marked there is not drawn twice");
+                chart.Features.Add(new ChartFeature { Id = ChartData.NewId("feature"), Name = "Again", Lat = 13, Lon = 8, IslandId = gold.Id, ShowIsland = true });
+                Check(ChartMap.LiveBoats(chart).Count(row => row.Key.Island.Number == 1) == 1, "an island charted twice shows its boats once");
+                chart.Layers["boats"] = false;
+                Check(ChartMap.LiveBoats(chart).Single(row => row.Key.Island.Number == 1).Value.Length == 2, "with marked boats hidden every live boat shows");
+                // Fire Fish Lagoon islets share game island numbers 26/27/28 with the lagoon towns and must not duplicate boat rows.
+                chart.Layers["boats"] = true;
+                ChartMap.BoatsAtIsland = number => number == 26 ? new[] { "vanilla/dhow" } : number == 27 ? new[] { "vanilla/sanbuq" } : number == 28 ? new[] { "vanilla/junk" } : new string[0];
+                var ffl = ChartMap.LiveBoats(chart);
+                Check(ffl.Count(row => row.Key.Island.Number == 26) == 1 && ffl.Single(row => row.Key.Island.Number == 26).Key.Island.Id == "firefish/fire_fish_town",
+                    "Fire Fish Town (26) shows its boats once, not on every islet");
+                Check(ffl.Count(row => row.Key.Island.Number == 27) == 1 && ffl.Single(row => row.Key.Island.Number == 27).Key.Island.Id == "firefish/kicia_bay",
+                    "Kicia Bay (27) shows its boats once, not on every islet");
+                Check(ffl.Count(row => row.Key.Island.Number == 28) == 1 && ffl.Single(row => row.Key.Island.Number == 28).Key.Island.Id == "firefish/senna",
+                    "Sen'na (28) shows its boats once, not on its islet");
+                chart.Features.Add(new ChartFeature { Id = ChartData.NewId("feature"), IslandId = "firefish/fire_fish_islands/west_islet", ShowIsland = true });
+                Check(ChartMap.LiveBoats(chart).Single(row => row.Key.Island.Number == 28).Key.Island.Id == "firefish/senna",
+                    "charting Lagoon West Islet must leave Sen'na's boats at Sen'na");
+                chart.Layers["mapBoats"] = false;
+                Check(ChartMap.LiveBoats(chart).Count == 0, "switched off shows none");
+            }
+            finally { ChartMap.Enabled = enabled; ChartMap.ScrambledOffset = offset; ChartMap.BoatsAtIsland = stationed; }
         }
 
         private static void FoundBagChanges()
@@ -1179,9 +1309,70 @@ namespace ChartroomAtSea.Tests
             Check(copy.BoatIds.SequenceEqual(new[] { "vanilla/dhow", "no-such/boat", "hms-leopard/leopard" }), "boats lost, including one only desktop knows: " + string.Join(",", copy.BoatIds));
             var map = MapOf(chart);
             var row = BoatCatalog.Row(feature.BoatIds, 700, 600, 0, chart.Zoom);
-            var additions = BoatCatalog.Row(new[] { "lowland-craft/statenjacht", "coastal-craft/lemsteraak", "harun/harun-al-rashid", "the-starling/starling" }, 700, 600, 0, chart.Zoom);
-            Check(additions.Select(pair => pair.Key.Name).SequenceEqual(new[] { "Statenjacht", "Lemsteraak", "Harun al-Rashid", "The Starling" }), "mod boat markers missing or out of order");
-            Check(BoatCatalog.Find("coastal-craft/lemsteraak").Provider == "Lowland Craft" && BoatCatalog.Find("lowland-craft/statenjacht").Provider == "Lowland Craft", "Lowland Craft provider mismatch");
+            var additions = BoatCatalog.Row(new[] { "lowland-craft/heerenjacht", "coastal-craft/lemsteraak", "harun/harun-al-rashid", "the-starling/starling", "swan/cutter", "swan/ships-cutter", "swan/cygnet" }, 700, 600, 0, chart.Zoom);
+            Check(additions.Select(pair => pair.Key.Name).SequenceEqual(new[] { "Heerenjacht", "Lemsteraak", "Harun al-Rashid", "The Starling", "Swan Cutter", "Ship's Cutter", "Cygnet" }), "mod boat markers missing or out of order");
+            Check(BoatCatalog.Find("coastal-craft/lemsteraak").Provider == "Lowland Craft" && BoatCatalog.Find("lowland-craft/heerenjacht").Provider == "Lowland Craft", "Lowland Craft provider mismatch");
+            Check(BoatCatalog.FindByGameName("BOAT medi medium (50)") == "vanilla/brig", "scene name match failed for brig");
+            Check(BoatCatalog.FindByGameName("yacht") == "lowland-craft/heerenjacht", "scene name match failed for Heerenjacht");
+            Check(BoatCatalog.FindByGameName("BOAT cutterboat (320)") == "swan/ships-cutter", "scene name match failed for Ship's Cutter");
+            Check(BoatCatalog.FindByGameName("CYGNET") == "swan/cygnet", "scene name match failed for Cygnet");
+            Check(BoatCatalog.FindByGameName("BOAT CUTTER (212)(Clone)") == null, "Leopard companion cutter should be excluded");
+            Check(BoatCatalog.FindByGameName("Swan jolly boat") == null, "Swan jolly boat should be excluded");
+            // Voyage Recorder port/landfall boats populate new discoveries and leave existing/manual entries untouched.
+            var boatChart = new ChartData();
+            string portLine = "{\"type\":\"port\",\"day\":1,\"hour\":9,\"port\":\"Gold Rock City\",\"island\":1,\"lat\":30,\"lon\":-2,\"boats\":[\"dhow small\",\"medi medium\",\"BOAT CUTTER (212)(Clone)\",\"dhow small\"]}";
+            string landfallLine = "{\"type\":\"landfall\",\"day\":2,\"hour\":10,\"source\":\"native\",\"islandId\":\"23\",\"name\":\"Oracle Island\",\"lat\":38,\"lon\":10,\"islandLat\":38,\"islandLon\":10,\"boats\":[\"yacht\"]}";
+            ChartVoyage.ApplyToChart(boatChart, ChartVoyage.ReadVoyageRecorder(portLine + "\n" + landfallLine + "\n", new VoyageCarry { Vanilla = true }), true);
+            var grc = boatChart.Features.FirstOrDefault(f => f.Name == "Gold Rock City");
+            Check(grc != null && grc.BoatIds.SequenceEqual(new[] { "vanilla/dhow", "vanilla/brig" }), "port discovery boats mismatch");
+            var oracle = boatChart.Features.FirstOrDefault(f => f.Name == "Oracle");
+            Check(oracle != null && oracle.BoatIds.SequenceEqual(new[] { "lowland-craft/heerenjacht" }), "landfall discovery boats mismatch");
+            grc.BoatIds = new[] { "swan/swan" };
+            string repeatPort = "{\"type\":\"port\",\"day\":3,\"hour\":12,\"port\":\"Gold Rock City\",\"island\":1,\"lat\":30,\"lon\":-2,\"boats\":[\"dhow small\",\"medi medium\"]}";
+            ChartVoyage.ApplyToChart(boatChart, ChartVoyage.ReadVoyageRecorder(repeatPort + "\n", new VoyageCarry { Vanilla = true }), false);
+            Check(grc.BoatIds.SequenceEqual(new[] { "swan/swan" }), "existing manual boats were overwritten or duplicated");
+            // Ship Shuffle boat map resolves moored/held assignments, skips purchased Shuffle moves, and falls back to home islands.
+            string shuffle = "1|seed|42\nmoored|10|BOAT%20dhow%20small%20(10)|9|port%20E%209%20(Dragon%20cliffs)|1|a|b|0|0|0|0\nheld|50|BOAT%20medi%20medium%20(50)|23|island%2023%20M%20oracle|0|0|0\nmoored|20|BOAT%20dhow%20medium%20(20)|15|port%20M%2015%20Fort|1|c|d|0|0|0|0";
+            var built = ChartMap.BuildBoatMap(shuffle, new[]
+            {
+                (10, "BOAT dhow small (10)", false, 1),
+                (20, "BOAT dhow medium (20)", true, 3),
+                (50, "BOAT medi medium (50)", false, 15),
+                (80, "BOAT junk medium (80)", false, 9),
+                (212, "BOAT CUTTER (212)(Clone)", false, 15)
+            }, portIdx => portIdx == 9 ? 9 : portIdx == 15 ? 15 : -1);
+            Check(built.ContainsKey(9) && built[9].SequenceEqual(new[] { "vanilla/dhow", "vanilla/junk" }), "Ship Shuffle moored + staying boats mismatch at island 9");
+            Check(built.ContainsKey(23) && built[23].SequenceEqual(new[] { "vanilla/brig" }), "Ship Shuffle portless island hold mismatch at island 23");
+            Check(built.ContainsKey(3) && built[3].SequenceEqual(new[] { "vanilla/sanbuq" }), "purchased boat should follow live home island instead of old Shuffle assignment");
+            Check(!built.ContainsKey(15), "island 15 should have neither relocated brig nor excluded companion cutter nor purchased sanbuq");
+            // Disabling purchased boats after ownership resolution removes their markers without leaking old Shuffle entries.
+            var withoutPurchased = ChartMap.BuildBoatMap(shuffle, new[]
+            {
+                (10, "BOAT dhow small (10)", false, 1),
+                (20, "BOAT dhow medium (20)", true, 3),
+                (50, "BOAT medi medium (50)", false, 15),
+                (80, "BOAT junk medium (80)", false, 9),
+                (212, "BOAT CUTTER (212)(Clone)", false, 15)
+            }, portIdx => portIdx == 9 ? 9 : portIdx == 15 ? 15 : -1, includePurchased: false);
+            Check(!withoutPurchased.ContainsKey(3), "purchased boat hidden when includePurchased is false");
+            Check(!withoutPurchased.ContainsKey(15), "obsolete Shuffle assignment for purchased boat must not leak when includePurchased is false");
+            Check(withoutPurchased.ContainsKey(9) && withoutPurchased[9].SequenceEqual(new[] { "vanilla/dhow", "vanilla/junk" }), "unpurchased boats remain visible");
+            // Re-enabling after moving a purchased boat moves its marker to its new island.
+            var movedPurchased = ChartMap.BuildBoatMap(shuffle, new[]
+            {
+                (10, "BOAT dhow small (10)", false, 1),
+                (20, "BOAT dhow medium (20)", true, 23),
+                (50, "BOAT medi medium (50)", false, 15)
+            }, portIdx => portIdx == 9 ? 9 : portIdx == 15 ? 15 : -1, includePurchased: true);
+            Check(movedPurchased.ContainsKey(23) && movedPurchased[23].SequenceEqual(new[] { "vanilla/brig", "vanilla/sanbuq" }) && !movedPurchased.ContainsKey(15) && !movedPurchased.ContainsKey(3),
+                "relocated purchased boat shows at its new island");
+            // ResolveBoatIsland follows the live boat location table.
+            Check(ChartMap.ResolveBoatIsland(purchased: true, mooredIsland: 23, authoredIsland: 15, nearbyIsland: 9) == 23, "purchased moored uses live connected dock");
+            Check(ChartMap.ResolveBoatIsland(purchased: true, mooredIsland: -1, authoredIsland: 15, nearbyIsland: 9) == 9, "purchased offshore uses nearby island");
+            Check(ChartMap.ResolveBoatIsland(purchased: true, mooredIsland: -1, authoredIsland: 15, nearbyIsland: -1) == -1, "purchased underway offshore has no marker");
+            Check(ChartMap.ResolveBoatIsland(purchased: false, mooredIsland: -1, authoredIsland: 15, nearbyIsland: 9) == 15, "unpurchased vanilla uses authored berth");
+            // Manual boat marker remains untouched when live boats change.
+            Check(grc.BoatIds.SequenceEqual(new[] { "swan/swan" }), "manual boat marker stays intact across live boat map checks");
             var leopard = row[1].Value;
             Check(leopard.X > 700 && row[0].Value.Right < leopard.X, "boats not in a row to the right");
             Check(chart.Hits(map, leopard.CenterX, leopard.CenterY).FirstOrDefault() == feature.Id, "clicking a boat missed its place");

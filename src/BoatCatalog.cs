@@ -46,11 +46,14 @@ namespace ChartroomAtSea
             ["junk"] = H(29, 5, 24, 18, 28, 83, 29, 94, 23, 91, 36, 82, 44, 29, 45, 10, 39),
             ["kakam"] = H(34, 8, 33, 28, 35, 92, 32, 83, 40, 30, 42, 13, 39),
             ["lemsteraak"] = H(34, 6, 29, 18, 32, 49, 34, 78, 31, 93, 26, 92, 35, 85, 41, 71, 44, 26, 44, 13, 40, 8, 35),
-            ["statenjacht"] = H(33, 9, 27, 15, 29, 36, 30, 39, 33, 72, 33, 84, 31, 91, 25, 89, 36, 81, 42, 54, 43, 24, 42, 13, 38, 10, 33),
+            ["heerenjacht"] = H(33, 9, 27, 15, 29, 36, 30, 39, 33, 72, 33, 84, 31, 91, 25, 89, 36, 81, 42, 54, 43, 24, 42, 13, 38, 10, 33),
             ["harun"] = H(28, 2, 17, 16, 19, 26, 27, 68, 28, 89, 24, 98, 20, 87, 36, 78, 41, 24, 43, 9, 36),
             ["happyBay"] = H(30, 4, 25, 18, 29, 86, 29, 96, 24, 91, 37, 81, 44, 28, 45, 9, 39),
             ["clipper"] = H(31, 2, 27, 17, 31, 98, 25, 89, 39, 22, 43, 7, 37),
             ["swan"] = H(30, 3, 24, 15, 24, 20, 30, 97, 26, 88, 40, 25, 43, 8, 37),
+            ["cygnet"] = H(31, 6, 25, 22, 25, 27, 31, 94, 27, 86, 41, 26, 43, 9, 38),
+            ["swanCutter"] = H(34, 8, 33, 26, 35, 92, 31, 84, 39, 30, 42, 13, 39),
+            ["shipsCutter"] = H(34, 8, 33, 26, 36, 92, 31, 83, 40, 31, 42, 14, 39),
             ["starling"] = H(34, 6, 30, 18, 32, 38, 34, 68, 34, 83, 32, 86, 32, 82, 37, 75, 41, 64, 43, 20, 43, 11, 40, 7, 35),
             ["shba"] = H(31, 5, 29, 17, 32, 94, 27, 86, 40, 28, 43, 10, 38),
             ["gloriana"] = H(27, 3, 17, 18, 18, 27, 27, 95, 24, 88, 42, 28, 45, 8, 37),
@@ -92,7 +95,7 @@ namespace ChartroomAtSea
             new Boat { Id = "happy-bay/boat", Name = "Happy Bay Boat", Provider = "Happy Bay Boat", Size = "Medium", LengthM = 18.6, Hull = "happyBay", Rigs = new[] { R(47, 5, "junk", 24, -1), R(71, 9, "junk", 19, -1), R(72, 11, "staysail", 22, 1, mast: false) }, Structures = new[] { S(5, 18, 24, 18, 30, 23, 28, 29, 6, 29) }, Bowsprit = true },
             new Boat { Id = "harun/harun-al-rashid", Name = "Harun al-Rashid", Provider = "Harun al-Rashid", Size = "Medium", LengthM = 27.0, Hull = "harun", Rigs = new[] { R(22, 9, "lateen", 19, -1), R(49, 2, "lateen", 29, -1), R(79, 5, "lateen", 25, -1) }, Gunports = 5, Bowsprit = true },
             new Boat { Id = "hms-leopard/leopard", Name = "HMS Leopard", Provider = "HMS Leopard", Size = "Large", LengthM = 53.0, Hull = "leopard", Rigs = new[] { R(30, 2, "square", 21, 1, 2), R(52, 1, "square", 24, 1, 2), R(74, 4, "square", 20, 1, 2) }, Structures = new[] { S(3, 12, 20, 12, 28, 24, 5, 24) }, Bowsprit = true, Gunports = 8, SternFlag = true },
-            new Boat { Id = "lowland-craft/statenjacht", Name = "Statenjacht", Provider = "Lowland Craft", Size = "Small", LengthM = 14.4, Hull = "statenjacht", Rigs = new[] { R(61, 3, "gaff", 33, -1), R(63, 7, "staysail", 31, 1, mast: false) }, Bowsprit = true },
+            new Boat { Id = "lowland-craft/heerenjacht", Name = "Heerenjacht", Provider = "Lowland Craft", Size = "Small", LengthM = 14.4, Hull = "heerenjacht", Rigs = new[] { R(61, 3, "gaff", 33, -1), R(63, 7, "staysail", 31, 1, mast: false) }, Bowsprit = true },
             new Boat { Id = "coastal-craft/lemsteraak", Name = "Lemsteraak", Provider = "Lowland Craft", Size = "Small", LengthM = 16.0, Hull = "lemsteraak", Rigs = new[] { R(58, 3, "gaff", 37, -1), R(60, 7, "staysail", 33, 1, mast: false) }, Structures = new[] { S(24, 33, 29, 27, 52, 27, 56, 34) }, Bowsprit = true },
             new Boat { Id = "old-chronian/gallus", Name = "Gallus", Provider = "Old Chronian", Size = "Small", LengthM = 13.6, Hull = "gallus", Rigs = new[] { R(56, 6, "gaff", 26, -1) }, Structures = new[] { S(11, 25, 25, 25, 30, 33, 13, 33) }, Bowsprit = true },
             new Boat { Id = "old-chronian/caelanor", Name = "Caelanor", Provider = "Old Chronian", Size = "Medium", LengthM = 21.6, Hull = "caelanor", Rigs = new[] { R(42, 7, "gaff", 22, -1), R(69, 5, "square", 22) }, Structures = new[] { S(8, 20, 24, 20, 30, 29, 10, 29) }, Bowsprit = true },
@@ -102,6 +105,9 @@ namespace ChartroomAtSea
             new Boat { Id = "san-juan/san-juan", Name = "San Juan", Provider = "San Juan", Size = "Medium", LengthM = 22.0, Hull = "sanJuan", Rigs = new[] { R(33, 6, "lateen", 24, -1), R(61, 8, "lateen", 22, -1), R(62, 11, "staysail", 29, 1, mast: false) }, Structures = new[] { S(6, 19, 23, 19, 28, 28, 8, 28) }, Bowsprit = true },
             new Boat { Id = "shattered-seas/shba", Name = "Sh'ba", Provider = "Shattered Seas", Size = "Medium", LengthM = 19.2, Hull = "shba", Rigs = new[] { R(44, 6, "gaff", 23, -1), R(72, 9, "lateen", 22, -1) }, Structures = new[] { S(8, 24, 23, 24, 29, 31, 10, 31) }, Bowsprit = true },
             new Boat { Id = "shattered-seas/clipper", Name = "Clipper", Provider = "Shattered Seas", Size = "Large", LengthM = 39.5, Hull = "clipper", Rigs = new[] { R(30, 3, "square", 22, 1, 2), R(52, 2, "square", 24, 1, 2), R(74, 5, "square", 20, 1, 2) }, Structures = new[] { S(4, 21, 21, 21, 27, 30, 6, 30) }, Bowsprit = true, SternFlag = true },
+            new Boat { Id = "swan/cutter", Name = "Swan Cutter", Provider = "Swan", Size = "Small", LengthM = 7.5, Hull = "swanCutter", Rigs = new[] { R(58, 5, "lug", 31, -1) } },
+            new Boat { Id = "swan/ships-cutter", Name = "Ship's Cutter", Provider = "Swan", Size = "Small", LengthM = 7.7, Hull = "shipsCutter", Rigs = new[] { R(54, 8, "gaff", 23, -1), R(56, 12, "staysail", 29, 1, mast: false) }, Bowsprit = true },
+            new Boat { Id = "swan/cygnet", Name = "Cygnet", Provider = "Swan", Size = "Medium", LengthM = 20.2, Hull = "cygnet", Rigs = new[] { R(54, 3, "gaff", 34, -1), R(56, 6, "staysail", 33, 1, mast: false) }, Bowsprit = true, SternFlag = true },
             new Boat { Id = "swan/swan", Name = "Swan", Provider = "Swan", Size = "Large", LengthM = 34, Hull = "swan", Rigs = new[] { R(62, 2, "square", 26, 1, 2), R(41, 8, "gaff", 18, -1) }, Bowsprit = true, SternFlag = true },
             new Boat { Id = "the-starling/starling", Name = "The Starling", Provider = "The Starling", Size = "Medium", LengthM = 20.0, Hull = "starling", Rigs = new[] { R(52, 3, "gaff", 43, -1), R(54, 6, "staysail", 40, 1, mast: false), R(54, 14, "staysail", 27, 1, mast: false) }, Bowsprit = true }
         };
@@ -111,6 +117,110 @@ namespace ChartroomAtSea
             foreach (var boat in All)
                 if (boat.Id == id) return boat;
             return null;
+        }
+
+        // Maps Sailwind scene names (raw or stripped by Voyage Recorder's BoatName) to catalog ids.
+        private static readonly Dictionary<string, string> GameNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["dhow small"] = "vanilla/dhow",
+            ["dhow medium"] = "vanilla/sanbuq",
+            ["dhow large"] = "vanilla/baghlah",
+            ["junk small singleroof"] = "vanilla/kakam",
+            ["junk medium"] = "vanilla/junk",
+            ["junk large"] = "vanilla/jong",
+            ["medi small"] = "vanilla/cog",
+            ["medi medium"] = "vanilla/brig",
+            ["santa maria"] = "age-of-exploration/santa-maria",
+            ["asturias"] = "age-of-exploration/asturias",
+            ["cagafuego"] = "age-of-exploration/cagafuego",
+            ["dng cutter"] = "dinghies/cutter",
+            ["happybayboat"] = "happy-bay/boat",
+            ["harun al-rashid"] = "harun/harun-al-rashid",
+            ["harun"] = "harun/harun-al-rashid",
+            ["leopard"] = "hms-leopard/leopard",
+            ["yacht"] = "lowland-craft/heerenjacht",
+            ["heerenjacht"] = "lowland-craft/heerenjacht",
+            ["lemsteraak"] = "coastal-craft/lemsteraak",
+            ["gallus"] = "old-chronian/gallus",
+            ["caelanor"] = "old-chronian/caelanor",
+            ["gloriana"] = "old-chronian/gloriana",
+            ["aelasyl"] = "old-chronian/aelasyl",
+            ["paraw"] = "paraw/paraw",
+            ["san juan"] = "san-juan/san-juan",
+            ["shroud small"] = "shattered-seas/shba",
+            ["shba"] = "shattered-seas/shba",
+            ["clipper"] = "shattered-seas/clipper",
+            ["swan"] = "swan/swan",
+            ["cygnet"] = "swan/cygnet",
+            ["cygnet_class"] = "swan/cygnet",
+            ["swan cutter"] = "swan/cutter",
+            ["cutterboat"] = "swan/ships-cutter",
+            ["ship's cutter"] = "swan/ships-cutter",
+            ["the starling"] = "the-starling/starling",
+            ["starling"] = "the-starling/starling"
+        };
+
+        /// <summary>True for mounted/companion tenders that are locked to another ship and should not appear as separate boats.</summary>
+        public static bool IsExcludedCompanion(string rawObjectName)
+        {
+            string s = (rawObjectName ?? "").Trim();
+            if (s.IndexOf("BOAT CUTTER (212)", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            if (s.IndexOf("jolly", StringComparison.OrdinalIgnoreCase) >= 0 && s.IndexOf("swan", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            if (s.IndexOf("jollyboat", StringComparison.OrdinalIgnoreCase) >= 0 || s.IndexOf("jolly boat", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            if (s.IndexOf("starling", StringComparison.OrdinalIgnoreCase) >= 0 && s.IndexOf("rowboat", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            return false;
+        }
+
+        /// <summary>Normalizes a Sailwind scene object name ("BOAT medi medium (50)(Clone)") to its base type name ("medi medium").</summary>
+        public static string CleanGameName(string objectName)
+        {
+            string name = (objectName ?? "").Trim();
+            while (name.EndsWith("(Clone)", StringComparison.OrdinalIgnoreCase))
+                name = name.Substring(0, name.Length - 7).TrimEnd();
+            if (name.EndsWith(")", StringComparison.Ordinal))
+            {
+                int open = name.LastIndexOf('(');
+                if (open >= 0 && open + 1 < name.Length - 1)
+                {
+                    bool digits = true;
+                    for (int i = open + 1; i < name.Length - 1; i++)
+                        if (name[i] < '0' || name[i] > '9') { digits = false; break; }
+                    if (digits) name = name.Substring(0, open).TrimEnd();
+                }
+            }
+            if (name.StartsWith("BOAT ", StringComparison.OrdinalIgnoreCase)) name = name.Substring(5).TrimStart();
+            return name;
+        }
+
+        /// <summary>Matches a Sailwind scene object name or Voyage Recorder boat name to a catalog id, or null if unknown/excluded.</summary>
+        public static string FindByGameName(string gameName)
+        {
+            if (string.IsNullOrWhiteSpace(gameName) || IsExcludedCompanion(gameName)) return null;
+            string cleaned = CleanGameName(gameName);
+            if (cleaned.Length == 0) return null;
+            if (GameNames.TryGetValue(cleaned, out var id)) return id;
+            foreach (var boat in All)
+                if (string.Equals(boat.Id, cleaned, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(boat.Name, cleaned, StringComparison.OrdinalIgnoreCase))
+                    return boat.Id;
+            return null;
+        }
+
+        /// <summary>Maps recorded game boat names to unique catalog ids, capped at <see cref="MaxBoats"/>.</summary>
+        public static string[] MapGameBoats(IEnumerable<string> names)
+        {
+            if (names == null) return new string[0];
+            var found = new List<string>();
+            foreach (var name in names)
+            {
+                string id = FindByGameName(name);
+                if (id != null && !found.Contains(id))
+                {
+                    found.Add(id);
+                    if (found.Count >= MaxBoats) break;
+                }
+            }
+            return found.ToArray();
         }
 
         public static List<string> Providers()
@@ -209,6 +319,7 @@ namespace ChartroomAtSea
             {
                 case "lateen": return new[] { x + d * size * 0.65f, top, x - d * size * 0.5f, deck - 3, x + d * size * 0.45f, deck - 5 };
                 case "gaff": return new[] { x, top + 5, x, deck - 2, x + d * size, deck - 4, x + d * size * 0.85f, top + 1 };
+                case "lug": return new[] { x - d * size * 0.25f, top + 7, x - d * size * 0.22f, deck - 2, x + d * size * 0.85f, deck - 4, x + d * size * 0.65f, top };
                 case "crab": return new[] { x, top + 2, x - size * 0.8f, deck - 3, x + size, deck - 5 };
                 case "junk": return new[] { x, top + 2, x, deck - 2, x + d * size, deck - 5, x + d * size * 0.85f, top + 5 };
                 case "staysail": return new[] { x, top + 3, x + d * size, deck - 2, x, deck - 4 };
