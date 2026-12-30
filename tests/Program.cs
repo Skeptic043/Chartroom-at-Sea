@@ -130,8 +130,129 @@ namespace ChartroomAtSea.Tests
             Run("charts of items the game no longer has are not saved", StorePrunesGoneItems);
             Run("Virtual Crew 0.4.2 session fixes refine in place, survive reload, and stay dismissed", SessionFixesRefineAndPersist);
             Run("live boats show on charted islands too, once and without repeats", LiveBoatsOnChartedIslands);
+            Run("prevailing wind analysis covers trade winds, Climate, and routes only when a wind layer is on", LegAndRouteWindAnalysis);
+            Run("vertical tool rail stays visible when the left panel is hidden and shows hover tooltips", ToolRailVisibleWhenLeftPanelHidden);
             Console.WriteLine(failures == 0 ? "All tests passed." : failures + " test(s) failed.");
             return failures == 0 ? 0 : 1;
+        }
+
+        private static void LegAndRouteWindAnalysis()
+        {
+            var chart = new ChartData();
+            Check(ChartWinds.AnalyzeLeg(new GeoPoint(31, -6), new GeoPoint(31, 2), chart) == null, "no wind analysis when wind layers are off");
+
+            chart.Layers["tradeWinds"] = true;
+            var trade = ChartWinds.AnalyzeLeg(new GeoPoint(31, -6), new GeoPoint(31, 2), chart);
+            Check(trade != null && trade.Mode == "trade", "expected trade wind analysis");
+            Check(trade.Zones.Count == 2 && trade.Zones[0].Pct == 50 && trade.Zones[1].Pct == 50, "expected exact 50/50 split at 2W");
+            Check(trade.DownwindPct == 50 && trade.CrosswindPct == 0 && trade.UpwindPct == 50, "expected 50% downwind / 50% upwind");
+
+            chart.Layers["climateWinds"] = true;
+            chart.ClimateDay = 0;
+            var west = ChartWinds.AnalyzeLeg(new GeoPoint(31, -15.1), new GeoPoint(31, -14.9), chart);
+            Check(west.OutsideCoveragePct == 50, "half of the leg is outside the western Climate boundary");
+            var north = ChartWinds.AnalyzeLeg(new GeoPoint(50.05, 0), new GeoPoint(49.85, 0), chart);
+            Check(north.OutsideCoveragePct == 25, "a quarter of the leg is outside the northern Climate boundary");
+            var winter = ChartWinds.AnalyzeLeg(new GeoPoint(31, -6), new GeoPoint(31, 2), chart);
+            Check(winter != null && winter.Mode == "climate" && winter.AvgSpeedMs.HasValue && winter.AvgSpeedMs.Value > 12 && winter.AvgSpeedMs.Value < 18, "expected winter Climate speed ~14.6 m/s");
+            chart.ClimateDay = 46;
+            var summer = ChartWinds.AnalyzeLeg(new GeoPoint(31, -6), new GeoPoint(31, 2), chart);
+            Check(summer != null && summer.AvgSpeedMs.HasValue && summer.AvgSpeedMs.Value > 6 && summer.AvgSpeedMs.Value < 11, "expected summer Climate speed ~8.1 m/s");
+
+            // Long multi-day Climate passage advances the date along the route using speed and respects ClockPercent.
+            chart.ClimateDay = 0;
+            chart.SpeedKn = 2; // 1,120 nm at 2 kn = 23.3 days (Winter into Spring)
+            var slowWinter = ChartWinds.AnalyzeRoute(new[] { new GeoPoint(31, -6), new GeoPoint(31, 2) }, chart);
+            Check(slowWinter != null && slowWinter.SeasonLabel == "Winter to Spring", "23-day passage from day 0 should span Winter to Spring, got: " + slowWinter?.SeasonLabel);
+            Check(Math.Abs(slowWinter.AvgSpeedMs.Value - winter.AvgSpeedMs.Value) > 0.5, "date-advancing Climate wind should differ from single-day snapshot");
+            double savedClock = ChartData.ClockPercent;
+            try
+            {
+                ChartData.ClockPercent = 50; // half game-clock miles => ~11.7 days (stays in Winter)
+                var halfClock = ChartWinds.AnalyzeRoute(new[] { new GeoPoint(31, -6), new GeoPoint(31, 2) }, chart);
+                Check(halfClock != null && halfClock.SeasonLabel == "Winter", "50% clock halves passage days and stays in Winter, got: " + halfClock?.SeasonLabel);
+            }
+            finally
+            {
+                ChartData.ClockPercent = savedClock;
+                chart.SpeedKn = 6;
+            }
+
+            chart.SetMeasure(-6, 31, 2, 31);
+            chart.Select(chart.Measure.Id, false);
+            bool savedMapEnabled = ChartMap.Enabled;
+            ChartMap.Enabled = true;
+            List<SheetElement> elements;
+            try
+            {
+                elements = SheetLayout.Build(chart, new ChartUiState());
+                Check(elements.Any(e => e.Action == "toggle-climate-panel"), "Climate winds layer should show Winds toggle button in menu bar");
+                Check(elements.Any(e => e.Action == "climate-day"), "Climate winds panel should render when not hidden");
+                var hiddenClimate = SheetLayout.Build(chart, new ChartUiState { ClimatePanelHidden = true });
+                Check(!hiddenClimate.Any(e => e.Action == "climate-day"), "ClimatePanelHidden should hide the Climate winds panel");
+            }
+            finally
+            {
+                ChartMap.Enabled = savedMapEnabled;
+            }
+            Check(elements.Any(e => e.Text != null && e.Text.Contains("kn")), "measure inspector should show Climate speed in knots");
+            Check(elements.Any(e => e.Text == "Downwind"), "measure inspector should show Downwind sector column");
+        }
+
+        private static void ToolRailVisibleWhenLeftPanelHidden()
+        {
+            SheetLayout.Width = SheetLayout.OpenWidth;
+            var chart = new ChartData { LeftOpen = false };
+            var ui = new ChartUiState { HoverTool = "route" };
+            var elements = SheetLayout.Build(chart, ui);
+            int toolCount = elements.Count(e => e.Action != null && e.Action.StartsWith("tool:", StringComparison.Ordinal));
+            Check(toolCount == SheetLayout.Tools.Length, "all tools should stay on the rail when LeftOpen is false");
+            Check(elements.Any(e => e.Overlay && e.PassThrough && e.Text == "Plot route"), "hovering a rail tool should show its tooltip");
+            var routeBtn = elements.First(e => e.Action == "tool:route");
+            Check(SheetLayout.HitToolRail(routeBtn.Rect.CenterX, routeBtn.Rect.CenterY) == "route", "HitToolRail should identify hovered tool");
+
+            // Expanded tool rail pushes Left panel right; RouteSummary must clear LeftFor(ui).
+            var routeChart = new ChartData { LeftOpen = true };
+            routeChart.AddRoutePoint(-6, 31, null);
+            routeChart.AddRoutePoint(2, 31, null);
+            var expandedUi = new ChartUiState { ToolsExpanded = true };
+            var expandedElements = SheetLayout.Build(routeChart, expandedUi);
+            var routeLabel = expandedElements.First(e => e.Overlay && e.Text == "Route");
+            Check(routeLabel.Rect.X > SheetLayout.LeftFor(expandedUi).Right, "RouteSummary should clear expanded details panel");
+
+            // Top and Bottom horizontal tool bars: snug over the map, no toggle button, side panels keep full height.
+            try
+            {
+                SheetLayout.ToolbarPosition = SheetLayout.ToolbarTop;
+                var topElements = SheetLayout.Build(routeChart, new ChartUiState { HoverTool = "measure" });
+                Check(!topElements.Any(e => e.Action == "toggle-tool-rail"), "top tool bar should omit expand toggle");
+                Check(topElements.Any(e => e.Action == "toggle-toolbar"), "top tool bar should show Tools hide toggle in menu bar");
+                Check(Math.Abs(SheetLayout.Rail.X - SheetLayout.Map(routeChart).X) < 1f, "top tool bar should be left-aligned with the map");
+                Check(SheetLayout.Rail.W < SheetLayout.Width - 2 * SheetLayout.Margin - 200, "top tool bar should be sized snugly to its buttons");
+                Check(SheetLayout.Map(routeChart).Top < SheetLayout.Rail.Y, "map should sit below top tool bar");
+                Check(SheetLayout.Left.Top > SheetLayout.Map(routeChart).Top, "left panel should keep full height with top tool bar");
+                var topTip = topElements.First(e => e.Overlay && e.PassThrough && e.Text == "Measure");
+                Check(topTip.Rect.Top < SheetLayout.Rail.Y, "top tool bar tooltip should appear below the bar");
+
+                var hiddenTop = SheetLayout.Build(routeChart, new ChartUiState { ToolbarHidden = true });
+                Check(!hiddenTop.Any(e => e.Action == "tool:measure"), "hidden horizontal tool bar should omit tool buttons");
+                Check(Math.Abs(SheetLayout.Map(routeChart).Top - SheetLayout.Left.Top) < 1f, "hiding top tool bar should restore full map height");
+
+                SheetLayout.ToolbarPosition = SheetLayout.ToolbarBottom;
+                var bottomElements = SheetLayout.Build(routeChart, new ChartUiState { HoverTool = "measure" });
+                Check(!bottomElements.Any(e => e.Action == "toggle-tool-rail"), "bottom tool bar should omit expand toggle");
+                Check(Math.Abs(SheetLayout.Rail.X - SheetLayout.Map(routeChart).X) < 1f, "bottom tool bar should be left-aligned with the map");
+                Check(SheetLayout.Rail.W < SheetLayout.Width - 2 * SheetLayout.Margin - 200, "bottom tool bar should be sized snugly to its buttons");
+                Check(SheetLayout.Map(routeChart).Y > SheetLayout.Rail.Top, "map should sit above bottom tool bar");
+                Check(SheetLayout.Left.Y < SheetLayout.Map(routeChart).Y, "left panel should keep full height with bottom tool bar");
+                var bottomTip = bottomElements.First(e => e.Overlay && e.PassThrough && e.Text == "Measure");
+                Check(bottomTip.Rect.Y > SheetLayout.Rail.Top, "bottom tool bar tooltip should appear above the bar");
+            }
+            finally
+            {
+                SheetLayout.ToolbarPosition = SheetLayout.ToolbarLeft;
+                SheetLayout.HorizontalToolbarHidden = false;
+            }
         }
 
         private static List<string> Draw(FoundBag bag, IList<string> available, int count, Random random)

@@ -17,7 +17,7 @@ namespace ChartroomAtSea
     {
         public const string Guid = "com.skeptic043.sailwind.chartroomatsea";
         public const string Name = "Chartroom at Sea";
-        public const string Version = "0.10.5";
+        public const string Version = "0.11.0";
 
         internal static ManualLogSource Log;
         internal static Plugin Instance;
@@ -41,6 +41,7 @@ namespace ChartroomAtSea
         internal static ConfigEntry<string> FavouriteBrushes;
         internal static ConfigEntry<string> CollapsedItemGroups;
         internal static ConfigEntry<string> ItemSort;
+        internal static ConfigEntry<string> ToolbarPosition;
         internal static ConfigEntry<string> PictureFolders;
         /// <summary>Shows the Map menu, whose layers reveal where things really are. Off by default.</summary>
         internal static ConfigEntry<bool> MapMenu;
@@ -220,6 +221,20 @@ namespace ChartroomAtSea
             recent.SettingChanged += (_, __) => { ChartData.RecentFixLimit = recent.Value; RedrawAllParchments(); };
             SearchPoints = Config.Bind("Tools", "Compass points", 16,
                 new ConfigDescription("Number of compass points Search area snaps to.", new AcceptableValueList<int>(8, 16, 32)));
+            ToolbarPosition = Config.Bind("Tools", "Tool bar position", SheetLayout.ToolbarLeft,
+                new ConfigDescription("Where the chart tool bar sits on the parchment. Top and Bottom stay icon-only.",
+                    new AcceptableValueList<string>(SheetLayout.ToolbarPositions)));
+            SheetLayout.ToolbarPosition = ToolbarPosition.Value;
+            ToolbarPosition.SettingChanged += (_, __) =>
+            {
+                SheetLayout.ToolbarPosition = ToolbarPosition.Value;
+                if (ChartMode.Ui != null && SheetLayout.ToolbarHorizontal)
+                {
+                    ChartMode.Ui.ToolsExpanded = false;
+                    ChartMode.Ui.RailHoverExpanded = false;
+                }
+                RedrawAllParchments();
+            };
             PictureFolders = Config.Bind("Artwork", "Picture folders", "",
                 "Folders to choose artwork from, separated by |. Subfolders are included. PNG, JPEG, GIF and BMP are supported everywhere; WebP is supported on Windows. Example: D:\\Art | E:\\Sailwind\\Charts");
             var outlines = Config.Bind("Chart", "Line outlines", true,

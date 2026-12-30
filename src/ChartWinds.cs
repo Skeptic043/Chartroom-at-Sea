@@ -82,7 +82,7 @@ namespace ChartroomAtSea
         private static readonly double CosInflow = Math.Cos(15.0 * DegToRad);
         private static readonly double SinInflow = Math.Sin(15.0 * DegToRad);
 
-        public static WindVector? ClimateWind(double lat, double lon, int day, ClimateSettings settings)
+        public static WindVector? ClimateWind(double lat, double lon, double day, ClimateSettings settings)
         {
             if (!InsideClimateBox(lat, lon)) return null;
             int year = settings.YearLength > 0 ? settings.YearLength : DefaultYearLength;
@@ -238,6 +238,212 @@ namespace ChartroomAtSea
             var a = RampStops[idx];
             var b = RampStops[idx + 1];
             return (a.R + (b.R - a.R) * t, a.G + (b.G - a.G) * t, a.B + (b.B - a.B) * t);
+        }
+
+        // --- Leg and route prevailing wind analysis (mirrors desktop src/wind-analysis.mjs).
+
+        internal sealed class ZoneShare
+        {
+            public string Zone, FromCompass;
+            public double TowardDeg, Nm;
+            public int Pct;
+        }
+
+        public const double MsToKnots = 1.943844;
+
+        internal sealed class WindAnalysis
+        {
+            public string Mode, SeasonLabel, AvgFromCompass;
+            public double TotalNm, CoveredNm, NoWindNm, OutsideCoverageNm;
+            public double? AvgTowardDeg, AvgSpeedMs, AvgSpeedKn;
+            public int DownwindPct, CrosswindPct, UpwindPct, NoWindPct, OutsideCoveragePct;
+            public List<ZoneShare> Zones = new List<ZoneShare>();
+        }
+
+        private static readonly double[] ClimateLatBounds = { MinLat, MaxLat };
+        private static readonly double[] ClimateLonBounds = { MinLon, MaxLon };
+        private static readonly double[] VanillaLatBounds = { 30, 32, 33 };
+        private static readonly double[] VanillaLonBounds = { -2 };
+        private static readonly double[] ExpandedLatBounds = { -60, -33, -30, 15, 30, 32, 33, 90 };
+        private static readonly double[] ExpandedLonBounds = { -200, -2, 200 };
+
+        public static string ClassifyRelativeWind(double courseDeg, double windTowardDeg)
+        {
+            double diff = Math.Abs(((windTowardDeg - courseDeg + 540.0) % 360.0) - 180.0);
+            if (diff <= 45.0) return "downwind";
+            if (diff < 135.0) return "crosswind";
+            return "upwind";
+        }
+
+        private static double TowardDegrees(double east, double north) =>
+            (Math.Atan2(east, north) * 180.0 / Math.PI + 360.0) % 360.0;
+
+        public static WindAnalysis AnalyzeLeg(GeoPoint from, GeoPoint to, ChartData chart, double speedKn = 0, double startNm = 0)
+        {
+            if (chart == null) return null;
+            return AnalyzeLegs(new[] { new ChartGeometry.Leg { From = from, To = to, Nm = ChartGeometry.DistanceNm(from, to), Bearing = ChartGeometry.Bearing(from, to) } }, chart, speedKn, startNm);
+        }
+
+        public static WindAnalysis AnalyzeRoute(IList<GeoPoint> points, ChartData chart, double speedKn = 0)
+        {
+            if (chart == null || points == null || points.Count < 2) return null;
+            double effectiveSpeed = speedKn > 0 ? speedKn : chart.SpeedKn;
+            return AnalyzeLegs(ChartGeometry.Legs(points), chart, effectiveSpeed, 0);
+        }
+
+        public static WindAnalysis AnalyzeLegs(IList<ChartGeometry.Leg> legs, ChartData chart, double speedKn = 0, double startNm = 0)
+        {
+            if (chart == null || legs == null || legs.Count == 0) return null;
+            bool climate = chart.Layer("climateWinds");
+            bool trade = !climate && chart.Layer("tradeWinds");
+            if (!climate && !trade) return null;
+            bool borderExpander = chart.Layer("expandedWinds");
+            int day = climate ? ClimateWindsDay(chart) : 0;
+            ClimateSettings settings = climate ? SettingsFor(chart) : default;
+            string seasonLabel = climate ? SeasonAt(day, settings.YearLength).Label : "";
+            return AnalyzeLegsCore(legs, climate, borderExpander, day, settings, seasonLabel, speedKn, startNm);
+        }
+
+        private static string ClimateSeasonRangeLabel(double startDay, double elapsedDays, int yearLength, string fallback)
+        {
+            int year = yearLength > 0 ? yearLength : DefaultYearLength;
+            if (elapsedDays >= year * 0.75) return "Year-round";
+            string startSeason = SeasonAt((int)Math.Floor(startDay), year).Label;
+            string endSeason = SeasonAt((int)Math.Floor(startDay + elapsedDays), year).Label;
+            if (!string.IsNullOrEmpty(startSeason) && !string.IsNullOrEmpty(endSeason) && startSeason != endSeason)
+                return startSeason + " to " + endSeason;
+            return !string.IsNullOrEmpty(startSeason) ? startSeason : (fallback ?? "");
+        }
+
+        public static WindAnalysis AnalyzeLegsCore(IList<ChartGeometry.Leg> legs, bool isClimate, bool borderExpander, int climateDay, ClimateSettings climateSettings, string seasonLabel = "", double speedKn = 0, double startNm = 0)
+        {
+            if (legs == null || legs.Count == 0) return null;
+            var valid = new List<(ChartGeometry.Leg Leg, double StartNm)>();
+            double totalNm = 0;
+            foreach (var leg in legs)
+            {
+                if (leg == null || leg.Nm <= 1e-6) continue;
+                valid.Add((leg, totalNm));
+                totalNm += leg.Nm;
+            }
+            if (valid.Count == 0 || totalNm <= 1e-9) return null;
+
+            double offsetNm = startNm > 0 ? startNm : 0;
+            double DayAtNm(double nm) => speedKn > 0 ? climateDay + (offsetNm + nm) / (speedKn * 24.0) : climateDay;
+
+            double coveredNm = 0, noWindNm = 0, outsideNm = 0;
+            double downwindNm = 0, crosswindNm = 0, upwindNm = 0;
+            double speedSumNm = 0, eastSumNm = 0, northSumNm = 0;
+            var zoneMap = new Dictionary<string, ZoneShare>();
+
+            foreach (var (leg, legStartNm) in valid)
+            {
+                double legDays = isClimate && speedKn > 0 ? leg.Nm / (speedKn * 24.0) : 0;
+                var splits = WindSplits(leg.From, leg.To, isClimate, borderExpander, legDays);
+                for (int i = 0; i < splits.Count - 1; i++)
+                {
+                    double midT = (splits[i] + splits[i + 1]) * 0.5;
+                    double subNm = leg.Nm * (splits[i + 1] - splits[i]);
+                    double lat = leg.From.Lat + (leg.To.Lat - leg.From.Lat) * midT;
+                    double lon = leg.From.Lon + (leg.To.Lon - leg.From.Lon) * midT;
+                    double sampleDay = isClimate ? DayAtNm(legStartNm + leg.Nm * midT) : climateDay;
+                    var wind = isClimate ? ClimateWind(lat, lon, sampleDay, climateSettings) : TradeWindAt(lat, lon, borderExpander);
+                    double speed = wind.HasValue ? Math.Sqrt(wind.Value.East * wind.Value.East + wind.Value.North * wind.Value.North) : 0;
+                    if (speed <= 1e-9)
+                    {
+                        if (isClimate) outsideNm += subNm;
+                        else noWindNm += subNm;
+                        continue;
+                    }
+                    coveredNm += subNm;
+                    double toward = TowardDegrees(wind.Value.East, wind.Value.North);
+                    string cat = ClassifyRelativeWind(leg.Bearing, toward);
+                    if (cat == "downwind") downwindNm += subNm;
+                    else if (cat == "crosswind") crosswindNm += subNm;
+                    else upwindNm += subNm;
+                    if (isClimate)
+                    {
+                        speedSumNm += speed * subNm;
+                        eastSumNm += wind.Value.East * subNm;
+                        northSumNm += wind.Value.North * subNm;
+                    }
+                    else if (zoneMap.TryGetValue(wind.Value.Zone, out var share)) share.Nm += subNm;
+                    else zoneMap[wind.Value.Zone] = new ZoneShare
+                    {
+                        Zone = wind.Value.Zone,
+                        TowardDeg = toward,
+                        FromCompass = ChartGeometry.CompassPoint(toward + 180.0),
+                        Nm = subNm
+                    };
+                }
+            }
+
+            int Pct(double nm) => (int)Math.Round(nm / totalNm * 100.0);
+
+            string effectiveSeason = isClimate && speedKn > 0
+                ? ClimateSeasonRangeLabel(DayAtNm(0), totalNm / (speedKn * 24.0), climateSettings.YearLength, seasonLabel)
+                : (seasonLabel ?? "");
+
+            var result = new WindAnalysis
+            {
+                Mode = isClimate ? "climate" : "trade",
+                SeasonLabel = effectiveSeason,
+                TotalNm = totalNm,
+                CoveredNm = coveredNm,
+                NoWindNm = noWindNm,
+                OutsideCoverageNm = outsideNm,
+                DownwindPct = Pct(downwindNm),
+                CrosswindPct = Pct(crosswindNm),
+                UpwindPct = Pct(upwindNm),
+                NoWindPct = Pct(noWindNm),
+                OutsideCoveragePct = Pct(outsideNm)
+            };
+
+            if (!isClimate)
+            {
+                var zones = new List<ZoneShare>(zoneMap.Values);
+                zones.Sort((a, b) => b.Nm.CompareTo(a.Nm));
+                foreach (var z in zones) z.Pct = Pct(z.Nm);
+                result.Zones = zones;
+            }
+            else if (coveredNm > 1e-9)
+            {
+                double avgE = eastSumNm / coveredNm, avgN = northSumNm / coveredNm;
+                if (Math.Sqrt(avgE * avgE + avgN * avgN) > 1e-9)
+                {
+                    double avgToward = TowardDegrees(avgE, avgN);
+                    result.AvgTowardDeg = avgToward;
+                    result.AvgFromCompass = ChartGeometry.CompassPoint(avgToward + 180.0);
+                }
+                result.AvgSpeedMs = speedSumNm / coveredNm;
+                result.AvgSpeedKn = result.AvgSpeedMs.Value * MsToKnots;
+            }
+            return result;
+        }
+
+        private static List<double> WindSplits(GeoPoint p0, GeoPoint p1, bool isClimate, bool borderExpander, double legDays = 0)
+        {
+            double[] lats = isClimate ? ClimateLatBounds : borderExpander ? ExpandedLatBounds : VanillaLatBounds;
+            double[] lons = isClimate ? ClimateLonBounds : borderExpander ? ExpandedLonBounds : VanillaLonBounds;
+            var ts = new List<double> { 0.0, 1.0 };
+            double dLat = p1.Lat - p0.Lat, dLon = p1.Lon - p0.Lon;
+            // Include the coverage edges even when a Climate sample straddles them, and sample densely enough for multi-day passages.
+            if (isClimate)
+            {
+                int geoSteps = (int)Math.Ceiling(Math.Sqrt(dLat * dLat + dLon * dLon) / 0.25);
+                int timeSteps = legDays > 0 ? (int)Math.Ceiling(legDays / 2.0) : 1;
+                int steps = Math.Min(120, Math.Max(geoSteps, timeSteps));
+                for (int i = 1; i < steps; i++) ts.Add((double)i / steps);
+            }
+            if (Math.Abs(dLat) > 1e-12)
+                foreach (double lat in lats) { double t = (lat - p0.Lat) / dLat; if (t > 1e-9 && t < 1.0 - 1e-9) ts.Add(t); }
+            if (Math.Abs(dLon) > 1e-12)
+                foreach (double lon in lons) { double t = (lon - p0.Lon) / dLon; if (t > 1e-9 && t < 1.0 - 1e-9) ts.Add(t); }
+            ts.Sort();
+            var unique = new List<double> { ts[0] };
+            for (int i = 1; i < ts.Count; i++)
+                if (ts[i] - unique[unique.Count - 1] > 1e-9) unique.Add(ts[i]);
+            return unique;
         }
     }
 }

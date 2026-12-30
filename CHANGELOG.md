@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.0
+
+### New
+- With `Trade winds` or `Climate winds` enabled, you can now see a breakdown of how much of your route / measure line is upwind, downwind or crosswind. `Climate winds` breaks down the average wind strength in knots expected, and accounts for the passage of time based on entered speed and [TimeScale](https://github.com/NANDbrew/TimeScale) (if installed) settings (thanks Trepnick on Discord for the suggestion)
+- Moved the tools to a separate toolbar that stays available when the left panel is closed, with an expand toggle and delayed hover drawer
+- Added `Tool bar position` under `[Tools]` in the config, and a `Tools` toggle button in the menu bar for horizontal positions
+- Added a `Winds` toggle button in the menu bar to hide or show the `Climate winds` panel while keeping the layer enabled
+
 ## 0.10.5
 
 ### New

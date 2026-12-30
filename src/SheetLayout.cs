@@ -61,6 +61,16 @@ namespace ChartroomAtSea
         public string FlashAction;
         /// <summary>Current pointer position in sheet pixels while over the map, for cursor previews.</summary>
         public float? HoverX, HoverY;
+        /// <summary>Tool id currently hovered on the vertical tool rail, for its tooltip.</summary>
+        public string HoverTool;
+        /// <summary>Whether the vertical tool rail is pinned open to show tool labels.</summary>
+        public bool ToolsExpanded;
+        /// <summary>Whether hovering over the collapsed tool rail has opened the label drawer.</summary>
+        public bool RailHoverExpanded;
+        /// <summary>Whether the horizontal (Top or Bottom) tool bar is hidden.</summary>
+        public bool ToolbarHidden;
+        /// <summary>Whether the Climate winds floating panel is hidden while the layer stays on.</summary>
+        public bool ClimatePanelHidden;
         private string openMenu;
         public string OpenMenu
         {
@@ -178,6 +188,11 @@ namespace ChartroomAtSea
         public static string InventoryOpenModifier = "Shift";
         public static bool HideTimeReadouts;
         public static bool HideDistances;
+        public const string ToolbarLeft = "Left", ToolbarTop = "Top", ToolbarBottom = "Bottom";
+        public static readonly string[] ToolbarPositions = { ToolbarLeft, ToolbarTop, ToolbarBottom };
+        public static string ToolbarPosition = ToolbarLeft;
+        public static bool ToolbarHorizontal => ToolbarPosition == ToolbarTop || ToolbarPosition == ToolbarBottom;
+        public static bool HorizontalToolbarHidden;
 
         public const int NormalWidth = 1536, Height = 1326;
 
@@ -189,16 +204,36 @@ namespace ChartroomAtSea
 
         /// <summary>An open sheet, whose map with both panels out is as wide as it is tall: a game chart's square
         /// print fits it snugly.</summary>
-        public static int OpenWidth => (int)Math.Ceiling(Margin + LeftWidth + Gap + (BodyTop - Margin) + Gap + RightWidth + Margin);
-        public const float Margin = 44, BarHeight = 58, Gap = 16, LeftWidth = 420, RightWidth = 360;
+        public static int OpenWidth => (int)Math.Ceiling(Margin + RailWidth + Gap + LeftWidth + Gap + (Bar.Y - Gap - Margin) + Gap + RightWidth + Margin);
+        public const float Margin = 44, BarHeight = 58, Gap = 16, RailWidth = 94, RailBarHeight = 94, ExpandedRailWidth = 240, LeftWidth = 420, RightWidth = 360;
         public const float TitleText = 40, TextSize = 34, SmallText = 30, MapLabel = 34, GridLabel = 28, HintText = 27, ToolText = 27;
-        public const float Row = 52, ButtonHeight = 56, ToolHeight = 50;
+        public const float Row = 52, ButtonHeight = 56, ToolHeight = 50, RailToggleHeight = 40, RailButton = 78, RailGap = 8;
         private const float CharWidth = 0.46f; // average glyph width as a share of the text size
 
         public static SheetRect Bar => new SheetRect(Margin, Height - Margin - BarHeight, Width - 2 * Margin, BarHeight);
         private static float BodyTop => Bar.Y - Gap;
+        private static float MapTop => ToolbarPosition == ToolbarTop && !HorizontalToolbarHidden ? Bar.Y - Gap - RailBarHeight - Gap : Bar.Y - Gap;
+        private static float MapBottom => ToolbarPosition == ToolbarBottom && !HorizontalToolbarHidden ? Margin + RailBarHeight + Gap : Margin;
 
-        public static SheetRect Left => new SheetRect(Margin, Margin, LeftWidth, BodyTop - Margin);
+        public static SheetRect Rail
+        {
+            get
+            {
+                if (ToolbarHorizontal)
+                {
+                    float barW = Tools.Length * RailButton + (Tools.Length - 1) * RailGap + 16;
+                    float rx = Margin + LeftWidth + Gap;
+                    rx = Math.Max(Margin, Math.Min(rx, Width - Margin - barW));
+                    float ry = ToolbarPosition == ToolbarTop ? Bar.Y - Gap - RailBarHeight : Margin;
+                    return new SheetRect(rx, ry, barW, RailBarHeight);
+                }
+                return new SheetRect(Margin, Margin, RailWidth, BodyTop - Margin);
+            }
+        }
+        public static SheetRect RailFor(ChartUiState ui) =>
+            ToolbarHorizontal ? Rail : new SheetRect(Margin, Margin, ui != null && ui.ToolsExpanded ? ExpandedRailWidth : RailWidth, BodyTop - Margin);
+        public static SheetRect Left => new SheetRect(ToolbarHorizontal ? Margin : Rail.Right + Gap, Margin, LeftWidth, BodyTop - Margin);
+        public static SheetRect LeftFor(ChartUiState ui) => new SheetRect(ToolbarHorizontal ? Margin : RailFor(ui).Right + Gap, Margin, LeftWidth, BodyTop - Margin);
         public static SheetRect Right => new SheetRect(Width - Margin - RightWidth, Margin, RightWidth, BodyTop - Margin);
 
         /// <summary>The map on a closed chart, with no panels or menus: the whole sheet inside its margin.</summary>
@@ -218,7 +253,7 @@ namespace ChartroomAtSea
             // The map keeps its place between the panels; closing them clears the space beside it, without
             // stretching the map off the paper.
             float left = Left.Right + Gap, right = Right.X - Gap;
-            return new SheetRect(left, Margin, right - left, BodyTop - Margin);
+            return new SheetRect(left, MapBottom, right - left, MapTop - MapBottom);
         }
 
         /// <summary>Desktop's chart tools, in its order.</summary>
@@ -266,8 +301,10 @@ namespace ChartroomAtSea
         /// <summary>Everything drawn around and over the map while the chart is open, in drawing order.</summary>
         public static List<SheetElement> Build(ChartData chart, ChartUiState ui)
         {
+            HorizontalToolbarHidden = ToolbarHorizontal && ui != null && ui.ToolbarHidden;
             var list = new List<SheetElement>();
             MenuBar(list, chart, ui);
+            if (!HorizontalToolbarHidden) ToolRail(list, ui);
             if (chart.LeftOpen) ToolsPanel(list, chart, ui);
             if (chart.RightOpen) ItemsPanel(list, chart, ui);
             int tier = 0;
@@ -294,6 +331,11 @@ namespace ChartroomAtSea
             if (ui.ControlsOpen) Stack(() => ControlsOverlay(list, chart));
             if (ui.OpenMenu != null) Stack(() => MenuPopout(list, chart, ui));
             if (ui.OpenDropdown != null) Stack(() => DropdownPopout(list, chart, ui));
+            bool noModal = ui.OpenMenu == null && ui.OpenDropdown == null && !ui.LibraryOpen && !ui.BoatsOpen && ui.FileMode == null && !ui.CompareOpen && !ui.FollowConfirmOpen && !ui.ControlsOpen && !ui.TutorialWelcome && ui.TutorialStep < 0;
+            if (noModal && !ToolbarHorizontal && !ui.ToolsExpanded && ui.RailHoverExpanded)
+                Stack(() => ToolRailHoverDrawer(list, ui));
+            else if (noModal && !HorizontalToolbarHidden && (ToolbarHorizontal || !ui.ToolsExpanded) && !string.IsNullOrEmpty(ui.HoverTool))
+                Stack(() => ToolRailTooltip(list, ui.HoverTool));
             if (ui.TutorialWelcome) Stack(() => TutorialWelcomeOverlay(list, chart));
             else if (ui.TutorialStep >= 0) Stack(() => TutorialStepOverlay(list, chart, ui));
             return list;
@@ -340,6 +382,17 @@ namespace ChartroomAtSea
                 if (slot >= 0) Bar(MenuButton(slot), menu, "menu:" + menu, ui.OpenMenu == menu);
             }
             // As on desktop, the panel buttons show which side's panel they open, without words.
+            float rightX = ToolsButton.X;
+            if (ToolbarHorizontal)
+            {
+                rightX -= 116;
+                Bar(new SheetRect(rightX, ToolsButton.Y, 108, BarHeight), "Tools", "toggle-toolbar", !ui.ToolbarHidden);
+            }
+            if (ChartMap.Enabled && chart.Layer("climateWinds"))
+            {
+                rightX -= 116;
+                Bar(new SheetRect(rightX, ToolsButton.Y, 108, BarHeight), "Winds", "toggle-climate-panel", !ui.ClimatePanelHidden);
+            }
             Bar(ToolsButton, "", "toggle-left", chart.LeftOpen);
             Bar(ItemsButton, "", "toggle-right", chart.RightOpen);
             Bar(HelpButton, "?", "menu:?", ui.OpenMenu == "?");
@@ -462,6 +515,7 @@ namespace ChartroomAtSea
             ui.MenuScroll = Math.Max(0, Math.Min(ui.MenuScroll, entries.Count - visible));
             float height = visible * row + 16;
             float boxX = ui.OpenMenu == "?" ? HelpButton.Right - width : MenuButton(slot).X;
+            boxX = Math.Max(Margin, Math.Min(boxX, Width - Margin - width));
             var box = ui.MenuBounds = new SheetRect(boxX, top - height, width, height);
             list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = box, Ink = Ink.Sheet, Overlay = true });
             list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = box, Ink = Ink.Line, Overlay = true });
@@ -485,7 +539,7 @@ namespace ChartroomAtSea
         /// <summary>Where the inspector scrolls: under the tools and their hint, to the bottom of the panel.</summary>
         public static SheetRect InspectorArea(ChartUiState ui)
         {
-            var panel = Left;
+            var panel = LeftFor(ui);
             float top = ToolsBottom(ui);
             return new SheetRect(panel.X, panel.Y + 8, panel.W, top - panel.Y - 8);
         }
@@ -496,34 +550,116 @@ namespace ChartroomAtSea
             ui.Placement == null ? ToolHint(ui.Tool) :
             ui.FileStatus ?? "Scroll to resize. Click to place or right-click to cancel.";
 
+        private static SheetRect RailToggleRect(ChartUiState ui)
+        {
+            var rail = RailFor(ui);
+            float pad = 8;
+            return new SheetRect(rail.X + pad, rail.Top - 10 - RailToggleHeight, rail.W - pad * 2, RailToggleHeight);
+        }
+
+        private static SheetRect RailButtonRect(int index, ChartUiState ui = null)
+        {
+            var rail = RailFor(ui);
+            if (ToolbarHorizontal)
+            {
+                float totalW = Tools.Length * RailButton + (Tools.Length - 1) * RailGap;
+                float startX = rail.X + (rail.W - totalW) * 0.5f;
+                return new SheetRect(startX + index * (RailButton + RailGap), rail.Y + (rail.H - RailButton) * 0.5f, RailButton, RailButton);
+            }
+            bool expanded = ui != null && ui.ToolsExpanded;
+            float w = expanded ? rail.W - 16 : RailButton;
+            float x = expanded ? rail.X + 8 : rail.X + (rail.W - RailButton) * 0.5f;
+            float top = rail.Top - 10 - RailToggleHeight - RailGap - index * (RailButton + RailGap);
+            return new SheetRect(x, top - RailButton, w, RailButton);
+        }
+
+        public static string HitToolRail(float x, float y, ChartUiState ui = null)
+        {
+            if (ToolbarHorizontal && (HorizontalToolbarHidden || (ui != null && ui.ToolbarHidden))) return null;
+            if (!RailFor(ui).Contains(x, y)) return null;
+            for (int i = 0; i < Tools.Length; i++)
+                if (RailButtonRect(i, ui).Contains(x, y)) return Tools[i];
+            return null;
+        }
+
+        private static void ToolRail(List<SheetElement> list, ChartUiState ui)
+        {
+            var rail = RailFor(ui);
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = rail, Ink = Ink.ChartPaper });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = rail, Ink = Ink.Line });
+            if (!ToolbarHorizontal)
+            {
+                var toggle = Button(RailToggleRect(ui), ui.ToolsExpanded ? "<<" : ">>", "toggle-tool-rail", ui.ToolsExpanded);
+                toggle.Size = ToolText;
+                list.Add(toggle);
+            }
+            for (int i = 0; i < Tools.Length; i++)
+            {
+                var tool = Button(RailButtonRect(i, ui), ToolLabel(Tools[i]), "tool:" + Tools[i], ui.Tool == Tools[i]);
+                tool.Size = ToolText;
+                list.Add(tool);
+            }
+        }
+
+        private static void ToolRailHoverDrawer(List<SheetElement> list, ChartUiState ui)
+        {
+            float drawerW = ExpandedRailWidth - RailWidth + 16;
+            float top = RailButtonRect(0).Top + 6;
+            float bottom = RailButtonRect(Tools.Length - 1).Y - 6;
+            var box = new SheetRect(Rail.Right + 4, bottom, drawerW, top - bottom);
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = box, Ink = Ink.Sheet, Overlay = true, PassThrough = true });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = box, Ink = Ink.Line, Overlay = true, PassThrough = true });
+            for (int i = 0; i < Tools.Length; i++)
+            {
+                var btn = RailButtonRect(i);
+                var row = new SheetRect(box.X + 10, btn.Y, box.W - 20, btn.H);
+                bool active = ui.Tool == Tools[i] || ui.HoverTool == Tools[i];
+                if (active) list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = new SheetRect(box.X + 4, btn.Y + 4, box.W - 8, btn.H - 8), Ink = Ink.Shade, Overlay = true, PassThrough = true });
+                list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(row.X, row.CenterY - ToolText * 0.65f, row.W, ToolText * 1.3f), Text = ToolLabel(Tools[i]), Size = ToolText, Ink = ui.Tool == Tools[i] ? Ink.Accent : Ink.Text, Overlay = true, PassThrough = true });
+            }
+        }
+
+        private static void ToolRailTooltip(List<SheetElement> list, string toolId)
+        {
+            int index = Array.IndexOf(Tools, toolId);
+            if (index < 0) return;
+            var btn = RailButtonRect(index);
+            string label = ToolLabel(toolId);
+            float w = Math.Max(140, label.Length * SmallText * CharWidth + 32);
+            float h = 46;
+            SheetRect box;
+            if (ToolbarHorizontal)
+            {
+                float bx = Math.Max(Margin, Math.Min(btn.CenterX - w * 0.5f, Width - Margin - w));
+                float by = ToolbarPosition == ToolbarTop ? btn.Y - h - 10 : btn.Top + 10;
+                box = new SheetRect(bx, by, w, h);
+            }
+            else
+            {
+                box = new SheetRect(Rail.Right + 10, btn.CenterY - h * 0.5f, w, h);
+            }
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = box, Ink = Ink.Sheet, Overlay = true, PassThrough = true });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = box, Ink = Ink.Accent, Overlay = true, PassThrough = true });
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = box, Text = label, Size = SmallText, Ink = Ink.Text, Center = true, Overlay = true, PassThrough = true });
+        }
+
         private static float ToolsBottom(ChartUiState ui)
         {
-            var panel = Left;
+            var panel = LeftFor(ui);
             float w = panel.W - 36;
-            float top = panel.Top - 16 - (TitleText * 1.3f + 10);
-            top -= (Tools.Length + 1) / 2 * (ToolHeight + 8) + 4;
+            float top = panel.Top - 16 - (TitleText * 1.3f + 6);
             top -= Wrap(PlacementHint(ui), w, HintText).Count * HintText * 1.25f + 8;
             return top - 22;
         }
 
         private static void ToolsPanel(List<SheetElement> list, ChartData chart, ChartUiState ui)
         {
-            var panel = Left;
+            var panel = LeftFor(ui);
             list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = panel, Ink = Ink.ChartPaper });
             list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = panel, Ink = Ink.Line });
             float x = panel.X + 18, w = panel.W - 36, top = panel.Top - 16;
-            list.Add(Text(x, top, w, "Chart tools", TitleText, Ink.Text));
-            top -= TitleText * 1.3f + 10;
-            float half = (w - 14) / 2;
-            for (int i = 0; i < Tools.Length; i++)
-            {
-                float left = x + (i % 2) * (half + 14);
-                var tool = Button(new SheetRect(left, top - ToolHeight, half, ToolHeight), ToolLabel(Tools[i]), "tool:" + Tools[i], ui.Tool == Tools[i]);
-                tool.Size = ToolText; // "Dead reckoning" fits its half of the panel
-                list.Add(tool);
-                if (i % 2 == 1 || i == Tools.Length - 1) top -= ToolHeight + 8;
-            }
-            top -= 4;
+            list.Add(Text(x, top, w, ToolLabel(ui.Tool), TitleText, Ink.Text));
+            top -= TitleText * 1.3f + 6;
             foreach (var line in Wrap(PlacementHint(ui), w, HintText))
             {
                 list.Add(Text(x, top, w, line, HintText, Ink.Muted));
@@ -757,6 +893,8 @@ namespace ChartroomAtSea
             if (!HideTimeReadouts)
                 stats.Add("Time  " + FormatDuration(nm / chart.MeasureSpeedKn) + " at " + chart.MeasureSpeedKn.ToString("0.#", CultureInfo.InvariantCulture) + " kn");
             if (stats.Count > 0) top = Lines(list, x, top, w, stats, TextSize * 0.9f);
+            var measureWind = ChartWinds.AnalyzeLeg(new GeoPoint(line.Lat, line.Lon), new GeoPoint(line.EndLat, line.EndLon), chart, chart.MeasureSpeedKn);
+            if (measureWind != null) top = WindBreakdown(list, measureWind, x, top, w);
             float half = (w - 14) / 2;
             // A kept line has its colour; the measure line can be kept as one, as on desktop.
             if (!HideTimeReadouts)
@@ -794,6 +932,19 @@ namespace ChartroomAtSea
             if (index > 0) detail.Add("From waypoint " + index + ": " + LegText(points[index - 1].At, point.At));
             if (index >= 0 && index < points.Count - 1) detail.Add("To waypoint " + (index + 2) + ": " + LegText(point.At, points[index + 1].At));
             top = Lines(list, x, top, w, detail);
+            double priorNm = 0;
+            for (int i = 1; i < index; i++) priorNm += ChartGeometry.DistanceNm(points[i - 1].At, points[i].At);
+            if (index > 0)
+            {
+                var prevWind = ChartWinds.AnalyzeLeg(points[index - 1].At, point.At, chart, chart.SpeedKn, priorNm);
+                if (prevWind != null) top = WindBreakdown(list, prevWind, x, top, w, "From waypoint " + index);
+            }
+            double toPointNm = index > 0 ? priorNm + ChartGeometry.DistanceNm(points[index - 1].At, point.At) : 0;
+            if (index >= 0 && index < points.Count - 1)
+            {
+                var nextWind = ChartWinds.AnalyzeLeg(point.At, points[index + 1].At, chart, chart.SpeedKn, toPointNm);
+                if (nextWind != null) top = WindBreakdown(list, nextWind, x, top, w, "To waypoint " + (index + 2));
+            }
             if (saved != null)
             {
                 list.Add(Button(new SheetRect(x, top - ButtonHeight, w, ButtonHeight), "Select the whole route", "item:" + saved.Id));
@@ -823,6 +974,8 @@ namespace ChartroomAtSea
             if (!HideTimeReadouts)
                 summary.Add("Passage " + FormatDuration(nm / chart.SpeedKn) + " at " + FormatNumber(chart.SpeedKn) + " kn");
             top = Lines(list, x, top, w, summary);
+            var routeWind = ChartWinds.AnalyzeRoute(PointsOf(route.Points), chart);
+            if (routeWind != null) top = WindBreakdown(list, routeWind, x, top, w);
             list.Add(Button(new SheetRect(x, top - ButtonHeight, w, ButtonHeight), "Add waypoints", "extend-route"));
             top -= ButtonHeight + 12;
             return Lines(list, x, top, w, new[] { "Drag the route to move it, or click one of its waypoints to edit that point. Add waypoints continues the route from its last one." }, HintText, Ink.Muted);
@@ -1229,8 +1382,15 @@ namespace ChartroomAtSea
 
         // --- Route summary: desktop's floating panel over the map while a route is being plotted.
 
+        private static ChartSavedRoute SelectedSavedRoute(ChartData chart)
+        {
+            if (chart.PrimaryItem is ChartSavedRoute saved) return saved;
+            if (chart.PrimaryItem is ChartRoutePoint point) return chart.SavedRouteOf(point);
+            return null;
+        }
+
         public static bool RouteSummaryShown(ChartData chart, ChartUiState ui) =>
-            chart.Layer("routes") && (chart.Route.Count > 0 || (ui.Tool == "route" && ui.ExtendingRoute == null));
+            chart.Layer("routes") && (SelectedSavedRoute(chart) != null || chart.Route.Count > 0 || (ui.Tool == "route" && ui.ExtendingRoute == null));
 
         private static void FollowConfirmOverlay(List<SheetElement> list, ChartData chart)
         {
@@ -1255,19 +1415,100 @@ namespace ChartroomAtSea
             for (int i = start; i < list.Count; i++) list[i].Overlay = true;
         }
 
+        private static List<string> WindSummaryLines(ChartWinds.WindAnalysis analysis)
+        {
+            var lines = new List<string>();
+            if (analysis.Mode == "trade")
+            {
+                if (analysis.Zones.Count == 0)
+                {
+                    lines.Add("No prevailing trade wind along this leg.");
+                    return lines;
+                }
+                foreach (var z in analysis.Zones)
+                    lines.Add(HideDistances
+                        ? $"From {z.FromCompass} ({z.Pct}%)"
+                        : $"From {z.FromCompass}  {FormatNm(z.Nm)} nm ({z.Pct}%)");
+                if (analysis.NoWindPct > 0) lines.Add($"No prevailing wind ({analysis.NoWindPct}%)");
+                return lines;
+            }
+            if (analysis.CoveredNm <= 1e-9)
+            {
+                lines.Add("Outside Climate wind coverage.");
+                return lines;
+            }
+            if (!string.IsNullOrEmpty(analysis.AvgFromCompass)) lines.Add("Avg from " + analysis.AvgFromCompass);
+            if (analysis.AvgSpeedKn.HasValue) lines.Add("Est. " + analysis.AvgSpeedKn.Value.ToString("0.0", CultureInfo.InvariantCulture) + " kn");
+            if (analysis.OutsideCoveragePct > 0) lines.Add(analysis.OutsideCoveragePct + "% outside coverage");
+            return lines;
+        }
+
+        private static float WindBreakdownHeight(ChartWinds.WindAnalysis analysis, float w, string heading = null)
+        {
+            float h = HintText * 1.3f + 2;
+            bool hasSub = !string.IsNullOrEmpty(heading) || (analysis.Mode == "climate" && !string.IsNullOrEmpty(analysis.SeasonLabel));
+            if (hasSub) h += (HintText * 0.85f) * 1.3f + 2;
+            foreach (var line in WindSummaryLines(analysis))
+                h += Wrap(line, w, HintText).Count * (HintText * 1.3f + 2);
+            if (analysis.CoveredNm > 1e-9) h += 60;
+            return h + 12;
+        }
+
+        private static float WindBreakdown(List<SheetElement> list, ChartWinds.WindAnalysis analysis, float x, float top, float w, string heading = null)
+        {
+            string title = !string.IsNullOrEmpty(heading) ? heading : (analysis.Mode == "climate" ? "Climate winds" : "Trade winds");
+            string sub = !string.IsNullOrEmpty(heading)
+                ? (analysis.Mode == "climate" ? (string.IsNullOrEmpty(analysis.SeasonLabel) ? "Climate winds" : "Climate winds - " + analysis.SeasonLabel) : "Trade winds")
+                : (analysis.Mode == "climate" ? analysis.SeasonLabel : "");
+            list.Add(Text(x, top, w, title, HintText, Ink.Accent));
+            top -= HintText * 1.3f + 2;
+            if (!string.IsNullOrEmpty(sub))
+            {
+                float subSize = HintText * 0.85f;
+                list.Add(Text(x, top, w, sub, subSize, Ink.Muted));
+                top -= subSize * 1.3f + 2;
+            }
+            top = Lines(list, x, top, w, WindSummaryLines(analysis), HintText, Ink.Text);
+            if (analysis.CoveredNm > 1e-9)
+            {
+                float colW = (w - 12) / 3f;
+                float boxH = 50;
+                var sectors = new[] { ("Downwind", analysis.DownwindPct), ("Crosswind", analysis.CrosswindPct), ("Upwind", analysis.UpwindPct) };
+                for (int i = 0; i < 3; i++)
+                {
+                    var box = new SheetRect(x + i * (colW + 6), top - boxH, colW, boxH);
+                    list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = box, Ink = Ink.Wash });
+                    list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(box.X, box.Y + boxH * 0.48f, box.W, boxH * 0.46f), Text = sectors[i].Item1, Size = HintText * 0.72f, Ink = Ink.Muted, Center = true });
+                    list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(box.X, box.Y + 4, box.W, boxH * 0.46f), Text = sectors[i].Item2 + "%", Size = HintText * 0.9f, Ink = Ink.Text, Center = true });
+                }
+                top -= boxH + 10;
+            }
+            return top;
+        }
+
+        private static float MapOverlayLeft(ChartData chart, ChartUiState ui) =>
+            Math.Max(Map(chart).X, (chart.LeftOpen ? LeftFor(ui).Right : (ToolbarHorizontal ? Margin : RailFor(ui).Right)) + Gap);
+
         private static void RouteSummary(List<SheetElement> list, ChartData chart, ChartUiState ui)
         {
             if (!RouteSummaryShown(chart, ui) || ui.LibraryOpen || ui.BoatsOpen || ui.CompareOpen) return;
             var map = Map(chart);
+            var saved = SelectedSavedRoute(chart);
+            var points = saved != null ? saved.Points : chart.Route;
+            var routeWind = points.Count >= 2 ? ChartWinds.AnalyzeRoute(PointsOf(points), chart) : null;
+            float w = 360;
+            float iw = w - 28;
+            float windHeight = routeWind != null ? WindBreakdownHeight(routeWind, iw) + 4 : 0;
             int rows = HideTimeReadouts ? 1 : 3;
-            float w = 360, h = rows * Row + ButtonHeight + 30;
-            var box = new SheetRect(map.X + 14, map.Y + 14, w, h);
+            float buttonsHeight = saved == null ? ButtonHeight + 8 : 0;
+            float h = rows * Row + buttonsHeight + 22 + windHeight;
+            var box = new SheetRect(MapOverlayLeft(chart, ui) + 14, map.Y + 14, w, h);
             int start = list.Count;
             list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = box, Ink = Ink.Sheet });
             list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = box, Ink = Ink.Line });
-            float x = box.X + 14, iw = w - 28, top = box.Top - 8;
-            double nm = ChartGeometry.TotalNm(PointsOf(chart.Route));
-            list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(x, top - Row, iw, Row), Text = "Route", Size = SmallText, Ink = Ink.Muted, Center = false });
+            float x = box.X + 14, top = box.Top - 8;
+            double nm = ChartGeometry.TotalNm(PointsOf(points));
+            list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(x, top - Row, iw, Row), Text = saved != null ? saved.Name : "Route", Size = SmallText, Ink = Ink.Muted, Center = false });
             list[list.Count - 1].Rect = new SheetRect(x, top - Row / 2 - SmallText * 0.65f, iw, SmallText * 1.3f);
             if (!HideDistances)
                 list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(x, top - Row, iw, Row), Text = FormatNm(nm) + " nm", Size = SmallText, Ink = Ink.Text, Right = true });
@@ -1282,9 +1523,13 @@ namespace ChartroomAtSea
                 list.Add(new SheetElement { Kind = SheetElement.Kinds.Text, Rect = new SheetRect(x, top - Row, iw, Row), Text = FormatDuration(nm / chart.SpeedKn), Size = SmallText, Ink = Ink.Text, Right = true });
                 top -= Row;
             }
-            top -= 8;
-            list.Add(Button(new SheetRect(x, top - ButtonHeight, half, ButtonHeight), "Save", chart.Route.Count > 0 ? "save-route" : null));
-            list.Add(Button(new SheetRect(x + half + 14, top - ButtonHeight, half, ButtonHeight), "Clear", chart.Route.Count > 0 ? "clear-route" : null));
+            if (routeWind != null) top = WindBreakdown(list, routeWind, x, top - 4, iw);
+            if (saved == null)
+            {
+                top -= 8;
+                list.Add(Button(new SheetRect(x, top - ButtonHeight, half, ButtonHeight), "Save", chart.Route.Count > 0 ? "save-route" : null));
+                list.Add(Button(new SheetRect(x + half + 14, top - ButtonHeight, half, ButtonHeight), "Clear", chart.Route.Count > 0 ? "clear-route" : null));
+            }
             for (int i = start; i < list.Count; i++) list[i].Overlay = true;
         }
 
@@ -1910,7 +2155,7 @@ namespace ChartroomAtSea
             string loc = keys != null && keys.TryGetValue("location", out var lv) ? lv : "V";
             string mrk = keys != null && keys.TryGetValue("marker", out var mv) ? mv : "V + LeftShift";
             float w = 330, lineH = 34, h = 3 * lineH + 54;
-            var box = new SheetRect(map.X + 14, map.Top - h - 14, w, h);
+            var box = new SheetRect(MapOverlayLeft(chart, ui) + 14, map.Top - h - 14, w, h);
             int start = list.Count;
             list.Add(new SheetElement { Kind = SheetElement.Kinds.Fill, Rect = box, Ink = Ink.Sheet });
             list.Add(new SheetElement { Kind = SheetElement.Kinds.Frame, Rect = box, Ink = Ink.Line });
@@ -1927,7 +2172,7 @@ namespace ChartroomAtSea
 
         private static void ClimateWindsOverlay(List<SheetElement> list, ChartData chart, ChartUiState ui)
         {
-            if (!ChartMap.Enabled || !chart.Layer("climateWinds") || ui.LibraryOpen || ui.BoatsOpen || ui.CompareOpen || ui.FollowConfirmOpen || ui.FileMode != null) return;
+            if (!ChartMap.Enabled || !chart.Layer("climateWinds") || ui.ClimatePanelHidden || ui.LibraryOpen || ui.BoatsOpen || ui.CompareOpen || ui.FollowConfirmOpen || ui.FileMode != null) return;
             var map = Map(chart);
             var settings = ChartWinds.SettingsFor(chart);
             int day = ChartWinds.ClimateWindsDay(chart);
@@ -2046,10 +2291,11 @@ namespace ChartroomAtSea
             switch (step)
             {
                 case 0: return Map(chart);
-                case 1: return chart.LeftOpen ? Left : ToolsButton;
+                case 1: return Rail;
                 case 2:
-                    if (chart.LeftOpen) return new SheetRect(Left.X + 14, Left.Top - 16 - 5 * (ToolHeight + 8), Left.W - 28, ToolHeight * 2 + 12);
-                    return ToolsButton;
+                    var drawRect = RailButtonRect(10);
+                    var artRect = RailButtonRect(11);
+                    return new SheetRect(Rail.X, artRect.Y - 6, Rail.W, drawRect.Top - artRect.Y + 12);
                 case 3: return chart.RightOpen ? Right : ItemsButton;
                 case 4:
                     int syncSlot = MenuSlot("Sync", ui);
@@ -2099,10 +2345,10 @@ namespace ChartroomAtSea
                 cx = map.CenterX - cardW / 2;
                 cy = map.CenterY - cardH / 2;
             }
-            else if ((step == 1 || step == 2) && chart.LeftOpen)
+            else if (step == 1 || step == 2)
             {
-                cx = Left.Right + 24;
-                cy = Math.Min(Left.Top - cardH, target.Top - cardH);
+                cx = (chart.LeftOpen ? Left.Right : Rail.Right) + 24;
+                cy = Math.Min((chart.LeftOpen ? Left.Top : Rail.Top) - cardH, target.Top - cardH);
             }
             else if (step == 3 && chart.RightOpen)
             {

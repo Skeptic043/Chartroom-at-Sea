@@ -62,6 +62,7 @@ namespace ChartroomAtSea
         private int cycleIndex;
         private string fieldItemId;
         private float flashUntil;
+        private float railHoverSince = -1f;
         private bool dirty;
 
         private bool Pressing => pressButton >= 0;
@@ -371,6 +372,27 @@ namespace ChartroomAtSea
             {
                 chart.ToWorld(map, sheet.x, sheet.y, out Ui.MeasureEndLon, out Ui.MeasureEndLat);
                 dirty = true;
+            }
+            string prevHover = Ui.HoverTool;
+            string hoveredTool = onSheet && !Pressing ? SheetLayout.HitToolRail(sheet.x, sheet.y, Ui) : null;
+            if (prevHover != hoveredTool) { Ui.HoverTool = hoveredTool; dirty = true; }
+            bool inRail = onSheet && !Pressing && !SheetLayout.ToolbarHorizontal && !Ui.ToolsExpanded && SheetLayout.Rail.Contains(sheet.x, sheet.y);
+            if (!inRail)
+            {
+                railHoverSince = -1f;
+                if (Ui.RailHoverExpanded) { Ui.RailHoverExpanded = false; dirty = true; }
+            }
+            else if (!Ui.RailHoverExpanded)
+            {
+                if (hoveredTool == null)
+                {
+                    railHoverSince = -1f;
+                }
+                else
+                {
+                    if (hoveredTool != prevHover || railHoverSince < 0f) railHoverSince = Time.unscaledTime;
+                    else if (Time.unscaledTime - railHoverSince >= 0.85f) { Ui.RailHoverExpanded = true; dirty = true; }
+                }
             }
             if ((Ui.Placement != null || Ui.Tool == "art" && Ui.Pending != null) && onSheet && map.Contains(sheet.x, sheet.y) && !SheetLayout.OnInterface(elements, sheet.x, sheet.y))
             {
@@ -1304,6 +1326,9 @@ namespace ChartroomAtSea
                     return; // the View menu stays open, as when ticking
                 }
                 case "toggle-left": chart.LeftOpen = !chart.LeftOpen; break;
+                case "toggle-tool-rail": Ui.ToolsExpanded = !Ui.ToolsExpanded; Ui.RailHoverExpanded = false; railHoverSince = -1f; break;
+                case "toggle-toolbar": Ui.ToolbarHidden = !Ui.ToolbarHidden; SheetLayout.HorizontalToolbarHidden = Ui.ToolbarHidden; Ui.HoverTool = null; break;
+                case "toggle-climate-panel": Ui.ClimatePanelHidden = !Ui.ClimatePanelHidden; break;
                 case "toggle-right": chart.RightOpen = !chart.RightOpen; break;
                 case "layer": chart.Layers[arg] = !chart.Layer(arg); return; // the View menu stays open while ticking
                 case "item":

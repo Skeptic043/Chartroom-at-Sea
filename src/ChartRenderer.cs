@@ -375,6 +375,46 @@ namespace ChartroomAtSea
                         BrushSample(mesh, e.Sample, e.SampleBrush, new SheetRect(r.X + labelWidth, r.Y, r.W-labelWidth, r.H));
                         break;
                     }
+                    if (e.Action != null && e.Action.StartsWith("tool:", System.StringComparison.Ordinal))
+                    {
+                        if (e.On) mesh.Frame(r, 3, Color(Ink.Accent));
+                        if (r.W > r.H * 1.4f)
+                        {
+                            var iconBox = new SheetRect(r.X + 8, r.Y, r.H, r.H);
+                            var ink = e.On ? Ink.Accent : Ink.Text;
+                            DrawToolIcon(mesh, e.Action.Substring(5), iconBox, ink);
+                            float labelX = iconBox.Right + 6;
+                            float labelW = r.Right - labelX - 8;
+                            string single = FitText(e.Text, labelW, e.Size);
+                            if (single == e.Text)
+                            {
+                                Text(e.Text, labelX, r.CenterY, e.Size, ink, TextAnchor.MiddleLeft, overlay);
+                            }
+                            else
+                            {
+                                int split = e.Text.LastIndexOf(' ');
+                                if (split > 0 && split < e.Text.Length - 1)
+                                {
+                                    string line1 = e.Text.Substring(0, split);
+                                    string line2 = e.Text.Substring(split + 1);
+                                    float lineSz = Mathf.Min(FitSize(line1, labelW, e.Size), FitSize(line2, labelW, e.Size));
+                                    float dy = lineSz * 0.56f;
+                                    Text(FitText(line1, labelW, lineSz), labelX, r.CenterY + dy, lineSz, ink, TextAnchor.MiddleLeft, overlay);
+                                    Text(FitText(line2, labelW, lineSz), labelX, r.CenterY - dy, lineSz, ink, TextAnchor.MiddleLeft, overlay);
+                                }
+                                else
+                                {
+                                    float sz = FitSize(e.Text, labelW, e.Size);
+                                    Text(FitText(e.Text, labelW, sz), labelX, r.CenterY, sz, ink, TextAnchor.MiddleLeft, overlay);
+                                }
+                            }
+                        }
+                        else
+                        {
+                            DrawToolIcon(mesh, e.Action.Substring(5), r, e.On ? Ink.Accent : Ink.Text);
+                        }
+                        break;
+                    }
                     if (e.Action == "toggle-left" || e.Action == "toggle-right")
                     {
                         // A window with its left or right strip shaded, as desktop's panel buttons show.
@@ -535,6 +575,94 @@ namespace ChartroomAtSea
         }
 
         /// <summary>The Map menu's islands under everything charted, their names giving way to every other label.</summary>
+        private static void DrawToolIcon(MeshBuilder mesh, string tool, SheetRect r, Ink ink)
+        {
+            var color = Color(ink);
+            float cx = r.CenterX, cy = r.CenterY, u = Mathf.Min(r.W, r.H) * 0.34f;
+            const float w = 2.6f;
+            Vector2 P(float dx, float dy) => new Vector2(cx + dx * u, cy + dy * u);
+            switch (tool)
+            {
+                case "select":
+                    mesh.Line(P(-0.45f, 0.75f), P(-0.45f, -0.65f), w, color);
+                    mesh.Line(P(-0.45f, 0.75f), P(0.65f, -0.15f), w, color);
+                    mesh.Line(P(-0.45f, -0.65f), P(0.0f, -0.25f), w, color);
+                    mesh.Line(P(0.0f, -0.25f), P(0.65f, -0.15f), w, color);
+                    mesh.Line(P(0.0f, -0.25f), P(0.32f, -0.82f), w, color);
+                    break;
+                case "location":
+                    mesh.Ring(P(0f, 0.25f), u * 0.48f, w, color);
+                    mesh.Circle(P(0f, 0.25f), u * 0.16f, color, 12);
+                    mesh.Line(P(-0.40f, 0.0f), P(0f, -0.82f), w, color);
+                    mesh.Line(P(0.40f, 0.0f), P(0f, -0.82f), w, color);
+                    break;
+                case "measure":
+                    mesh.Line(P(-0.75f, -0.45f), P(0.75f, 0.45f), w + 0.6f, color);
+                    mesh.Line(P(-0.55f, -0.33f), P(-0.40f, -0.58f), 2f, color);
+                    mesh.Line(P(0.0f, 0.0f), P(0.15f, -0.25f), 2f, color);
+                    mesh.Line(P(0.55f, 0.33f), P(0.70f, 0.08f), 2f, color);
+                    break;
+                case "dr":
+                    mesh.Circle(P(-0.62f, 0.55f), u * 0.16f, color, 10);
+                    mesh.Line(P(-0.50f, 0.43f), P(-0.05f, -0.02f), w, color);
+                    mesh.Ring(P(0.28f, -0.35f), u * 0.42f, w, color);
+                    mesh.Circle(P(0.28f, -0.35f), u * 0.14f, color, 10);
+                    break;
+                case "area":
+                    mesh.Ring(P(0f, 0f), u * 0.72f, w, color);
+                    mesh.Circle(P(0f, 0f), u * 0.16f, color, 12);
+                    break;
+                case "route":
+                    mesh.Line(P(-0.65f, -0.55f), P(-0.05f, 0.55f), w, color);
+                    mesh.Line(P(-0.05f, 0.55f), P(0.65f, -0.20f), w, color);
+                    mesh.Circle(P(-0.65f, -0.55f), u * 0.19f, color, 12);
+                    mesh.Circle(P(-0.05f, 0.55f), u * 0.19f, color, 12);
+                    mesh.Circle(P(0.65f, -0.20f), u * 0.19f, color, 12);
+                    break;
+                case "search":
+                    mesh.Line(P(0f, -0.72f), P(-0.68f, 0.55f), w, color);
+                    mesh.Line(P(0f, -0.72f), P(0.68f, 0.55f), w, color);
+                    mesh.Line(P(-0.68f, 0.55f), P(0.0f, 0.72f), w, color);
+                    mesh.Line(P(0.0f, 0.72f), P(0.68f, 0.55f), w, color);
+                    mesh.Circle(P(0f, -0.72f), u * 0.15f, color, 10);
+                    break;
+                case "encounter":
+                    mesh.Line(P(-0.72f, -0.52f), P(-0.24f, -0.32f), w, color);
+                    mesh.Line(P(-0.24f, -0.32f), P(0.24f, -0.52f), w, color);
+                    mesh.Line(P(0.24f, -0.52f), P(0.72f, -0.32f), w, color);
+                    mesh.Line(P(0f, -0.28f), P(0f, 0.35f), w, color);
+                    mesh.Line(P(0f, 0.35f), P(-0.62f, 0.65f), w, color);
+                    mesh.Line(P(0f, 0.35f), P(0.62f, 0.65f), w, color);
+                    break;
+                case "note":
+                    mesh.Frame(new SheetRect(cx - u * 0.58f, cy - u * 0.72f, u * 1.16f, u * 1.44f), w, color);
+                    mesh.Line(P(-0.34f, 0.32f), P(0.34f, 0.32f), 2f, color);
+                    mesh.Line(P(-0.34f, 0.0f), P(0.34f, 0.0f), 2f, color);
+                    mesh.Line(P(-0.34f, -0.32f), P(0.15f, -0.32f), 2f, color);
+                    break;
+                case "wind":
+                    mesh.Line(P(-0.75f, 0.36f), P(0.35f, 0.36f), w, color);
+                    mesh.Line(P(-0.75f, 0.0f), P(0.68f, 0.0f), w, color);
+                    mesh.Line(P(-0.75f, -0.36f), P(0.15f, -0.36f), w, color);
+                    mesh.Line(P(0.35f, 0.36f), P(0.18f, 0.55f), 2f, color);
+                    mesh.Line(P(0.68f, 0.0f), P(0.48f, -0.20f), 2f, color);
+                    break;
+                case "draw":
+                    mesh.Line(P(-0.68f, -0.68f), P(0.42f, 0.42f), w + 0.6f, color);
+                    mesh.Line(P(0.42f, 0.42f), P(0.68f, 0.68f), w, color);
+                    mesh.Line(P(-0.68f, -0.68f), P(-0.32f, -0.58f), 2f, color);
+                    mesh.Line(P(-0.68f, -0.68f), P(-0.58f, -0.32f), 2f, color);
+                    break;
+                case "art":
+                    mesh.Frame(new SheetRect(cx - u * 0.72f, cy - u * 0.58f, u * 1.44f, u * 1.16f), w, color);
+                    mesh.Line(P(-0.66f, -0.45f), P(-0.18f, 0.12f), 2.2f, color);
+                    mesh.Line(P(-0.18f, 0.12f), P(0.12f, -0.18f), 2.2f, color);
+                    mesh.Line(P(0.12f, -0.18f), P(0.44f, 0.28f), 2.2f, color);
+                    mesh.Line(P(0.44f, 0.28f), P(0.68f, -0.45f), 2.2f, color);
+                    break;
+            }
+        }
+
         private static void DrawClimateRamp(MeshBuilder mesh, SheetRect r, bool colourblind)
         {
             const int slices = 24;
